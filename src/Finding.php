@@ -14,6 +14,15 @@ final readonly class Finding implements JsonSerializable
     /** The version of the shape toArray() gives and fromArray() reads. */
     public const SHAPE = 1;
 
+    /** One line, without control characters (see Text::line()); still escape it for HTML. */
+    public string $title;
+
+    /** An http(s) link, or null */
+    public ?string $link;
+
+    /** @var list<string> Further http(s) references, besides $link */
+    public array $links;
+
     /**
      * @param list<string> $aliases Other ids for the same vulnerability
      * @param list<string> $links Further references besides $link
@@ -24,9 +33,9 @@ final readonly class Finding implements JsonSerializable
         public string $package,
         public string $installed,
         public string $advisoryId,
-        public string $title,
+        string $title,
         public Severity $severity = Severity::NotRated,
-        public ?string $link = null,
+        ?string $link = null,
         public ?string $cve = null,
         public ?string $fixedIn = null,
         public ?string $affectedVersions = null,
@@ -34,9 +43,12 @@ final readonly class Finding implements JsonSerializable
         public ?KevEntry $exploited = null,
         public bool $isDev = false,
         public array $aliases = [],
-        public array $links = [],
+        array $links = [],
         public array $metadata = [],
     ) {
+        $this->title = Text::line($title);
+        $this->link = Text::url($link);
+        $this->links = Text::urls($links);
     }
 
     public static function from(AdvisoryMatch $match, ?KevEntry $exploited = null): self

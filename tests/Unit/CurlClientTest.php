@@ -92,6 +92,46 @@ class CurlClientTest extends TestCase
         return new CurlClient($factory, $factory, timeout: $timeout, maxRedirects: $redirects);
     }
 
+    public function testAnAnswerLargerThanTheLimitIsRefused(): void
+    {
+        $factory = new Psr17Factory();
+        $small = new CurlClient($factory, $factory, maxBytes: 100_000);
+
+        $this->assertSame(300_000, strlen((string) $this->client()->sendRequest($factory->createRequest('GET', $this->url('/big')))->getBody()));
+
+        foreach (['/big', '/bomb'] as $path) {
+            try {
+                $small->sendRequest($factory->createRequest('GET', $this->url($path))->withHeader('Accept-Encoding', 'gzip'));
+                $this->fail('Read all of '.$path);
+            } catch (CurlException $e) {
+                $this->assertStringContainsString('larger than', $e->getMessage());
+            }
+        }
+    }
+
+    public function testTheHostHeaderComesFromTheUrl(): void
+    {
+        $factory = new Psr17Factory();
+        // nyholm/psr7 adds Host from the URL; curl must not be handed a stale copy of it.
+        $request = $factory->createRequest('GET', $this->url('/headers'))->withHeader('Host', 'elsewhere.test');
+
+        $seen = json_decode((string) $this->client()->sendRequest($request)->getBody(), true);
+
+        $this->assertSame('127.0.0.1:'.self::$port, $seen['host']);
+    }
+
+    public function testAPostRedirectKeepsOrDropsItsBodyByStatus(): void
+    {
+        $factory = new Psr17Factory();
+        $post = fn (string $path) => $factory->createRequest('POST', $this->url($path))->withHeader('Content-Type', 'application/json')->withBody($factory->createStream('{"a":1}'));
+
+        $kept = json_decode((string) $this->client()->sendRequest($post('/post-307'))->getBody(), true);
+        $this->assertSame(['POST', '{"a":1}'], [$kept['method'], $kept['body']]);
+
+        $dropped = json_decode((string) $this->client()->sendRequest($post('/post-303'))->getBody(), true);
+        $this->assertSame(['GET', ''], [$dropped['method'], $dropped['body']]);
+    }
+
     public function testItIsAPsr18Client(): void
     {
         $this->assertInstanceOf(ClientInterface::class, $this->client());

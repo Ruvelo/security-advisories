@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - Unreleased
+
+A hardening release: no advisory silently missed, and nothing from a feed, a redirect or a shared directory trusted further than it should be. Backwards compatible: adapters keep working unchanged, and new arguments are optional.
+
+Checked on 35 Composer and 6 npm lockfiles, on both the Valtry and the public path: the same 5,197 findings before and after (and the same as `composer audit` and `npm audit`); the only change there is two `dev-main` packages now listed as unchecked.
+
+### Fixed
+
+- **npm pre-releases were never matched on the Valtry path.** `next@15.0.0-canary.5` against `<15.0.1` was "not affected", because composer/semver can't read npm's free-form pre-releases. npm versions are now compared in SemVer order (`Versions::check()`, `affects()` and `fixedIn()` take an `Ecosystem`); Composer versions keep Composer's semantics, as `composer audit` does.
+- **A dev copy could hide a production one.** With `foo@1.0.0` as a dev dependency and `foo@2.0.0` in production, both affected, the single finding could be the dev copy's, so leaving dev dependencies out dropped it. Matches are now merged per installed version, and the finding is the production copy's.
+- **Branches and git installs disappeared.** A `dev-main` Composer package, or a git or `file:` npm install, was neither checked nor mentioned. They are now listed in `Report::$unchecked` with the reason (and not sent to any source).
+- **npm lockfile v1 aliases were dropped.** `"lodash-old": "npm:lodash@4.17.15"` is now read as `lodash@4.17.15`.
+- **OSV's paged answers.** A batch result with `next_page_token` is now followed, and an answer without exactly one result per package asked about is refused instead of being matched up by position.
+- **`fixedIn()` after a "<=" range.** With `<=1.2.3|>=1.2.4,<1.3.0` the fix is `1.3.0`, not `>1.2.3` (which is still affected).
+- **Unrated OSV advisories.** Without a database severity, the CVSS 3 vector decides (`Severity::fromCvss()`); malicious-package records (`MAL-`) are Critical.
+- **Unreadable ranges said nothing.** Packagist and Valtry now emit a `Note` ("check by hand") when an advisory names an installed package but its affected versions can't be compared, instead of treating it as not affected.
+
+### Security
+
+- Advisory and finding titles lose control characters (terminal escape sequences, line breaks, bidirectional overrides) and are capped at 500 characters; links that aren't http(s) (`javascript:`, `data:`) are dropped. Titles are still text from a feed: escape them for HTML.
+- `Cache\FileCache`, on POSIX systems, refuses a world-writable directory and ignores entries written by another user, so nobody else on the machine can plant an answer in a shared directory.
+- `Http\CurlClient` follows redirects itself and checks each one: never from https to http or to another scheme, a POST only to the same host (a 303 continues as a GET without the body), and Authorization and Cookie headers are dropped when the host changes. It no longer pins the Host header across redirects, and stops reading past `maxBytes` (new, default 32 MB), counted after decompression.
+- `JsonClient` refuses answers over `JsonClient::MAX_BODY` (32 MB) whatever the client.
+
+### Added
+
+- `JsonClient` without a client of your own: one with a 30-second timeout (`JsonClient::DEFAULT_TIMEOUT`) from Symfony HttpClient or Guzzle, else discovery, else `Http\CurlClient` when ext-curl is loaded. Before, a platform with no PSR-18 client got "No PSR-18 client found" even with curl available.
+- `Versions::check()` (true, false or null when it can't be told), and an optional `Ecosystem` on `affects()`, `fixedIn()` and `comparable()`.
+- `Severity::fromCvss()`, `Note::unreadableRange()`. `PackagistAdvisorySource` and `ValtryAdvisorySource` implement `Sources\EmitsNotes`.
+- CI runs on PHP 8.5, and every week.
+
 ## [1.1.0] - 2026-10-13
 
 Planned as 1.1.0. Backwards compatible: 1.0 adapters keep working unchanged.
@@ -53,5 +84,6 @@ First release: the logic of [Laravel Security Alerts](https://github.com/Ruvelo/
 - `Reconciler`: given the finding keys an adapter already knows, returns what is new, what became exploited and what is resolved, storing nothing. An incomplete report never resolves anything, and exploited never goes back to not exploited.
 - Exceptions extending `SecurityAdvisoriesException`: `SourceUnavailable`, `PackagesUnreadable`, `InvalidThreshold`.
 
+[1.2.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.0.0

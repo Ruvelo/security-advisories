@@ -11,6 +11,7 @@ use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Ruvelo\SecurityAdvisories\Exceptions\SourceUnavailable;
@@ -18,12 +19,23 @@ use Throwable;
 
 /**
  * Talks JSON over PSR-18 / PSR-17. Pass your own client and factories, or let
- * php-http/discovery find whatever the app has installed. Timeouts and
- * redirects are the client's business: configure them there.
+ * php-http/discovery find whatever the app has installed.
+ *
+ * Without a client of your own, one with a DEFAULT_TIMEOUT is built from
+ * Symfony HttpClient or Guzzle when either is installed, else discovery picks
+ * one, else Http\CurlClient is used when ext-curl is loaded. With your own
+ * client, timeouts and redirects are its business: configure them there.
+ * Answers over MAX_BODY bytes are refused whatever the client.
  */
 final class JsonClient
 {
     public const USER_AGENT = 'ruvelo/security-advisories (+https://github.com/Ruvelo/security-advisories)';
+
+    /** Seconds before a request without a client of your own gives up. */
+    public const DEFAULT_TIMEOUT = 30.0;
+
+    /** The largest answer read, in bytes. The biggest real one (CISA KEV) is a few MB. */
+    public const MAX_BODY = 32 * 1024 * 1024;
 
     private ?ClientInterface $client;
     private ?RequestFactoryInterface $requests;
@@ -119,7 +131,7 @@ final class JsonClient
 
         try {
             $response = $this->client()->sendRequest($request);
-            $content = (string) $response->getBody();
+            $content = self::body($source, $response);
         } catch (SourceUnavailable $e) {
             throw $e;
         } catch (Throwable $e) {
@@ -242,8 +254,47 @@ final class JsonClient
             throw SourceUnavailable::because($source, 'it answered HTTP '.$response->getStatusCode());
         }
 
+        return self::body($source, $response);
+    }
+
+    /**
+     * The body, refused when it is larger than MAX_BODY (a runaway or
+     * hostile answer) rather than read into memory whole.
+     *
+     * @throws SourceUnavailable
+     */
+    private static function body(string $source, ResponseInterface $response): string
+    {
+        $tooLarge = SourceUnavailable::because($source, 'its answer is larger than '.intdiv(self::MAX_BODY, 1024 * 1024).' MB');
+
+        if (ctype_digit($response->getHeaderLine('Content-Length')) && (int) $response->getHeaderLine('Content-Length') > self::MAX_BODY) {
+            throw $tooLarge;
+        }
+
         try {
-            return (string) $response->getBody();
+            $stream = $response->getBody();
+            $size = $stream->getSize();
+
+            if ($size !== null && $size > self::MAX_BODY) {
+                throw $tooLarge;
+            }
+
+            if ($stream->isSeekable()) {
+                $stream->rewind();
+            }
+
+            $content = '';
+            while (! $stream->eof()) {
+                $content .= $stream->read(65536);
+
+                if (strlen($content) > self::MAX_BODY) {
+                    throw $tooLarge;
+                }
+            }
+
+            return $content;
+        } catch (SourceUnavailable $e) {
+            throw $e;
         } catch (Throwable $e) {
             throw SourceUnavailable::because($source, $e->getMessage(), $e);
         }
@@ -258,7 +309,36 @@ final class JsonClient
 
     private function client(): ClientInterface
     {
-        return $this->client ??= $this->discover(fn (): ClientInterface => Psr18ClientDiscovery::find(), 'PSR-18 client', 'symfony/http-client or guzzlehttp/guzzle');
+        if ($this->client !== null) {
+            return $this->client;
+        }
+
+        $client = self::timedClient(self::DEFAULT_TIMEOUT);
+
+        if ($client === null) {
+            try {
+                $client = Psr18ClientDiscovery::find();
+            } catch (Throwable $e) {
+                if (! CurlClient::isAvailable()) {
+                    throw new SourceUnavailable('HTTP', 'No PSR-18 client found. Pass one in, or install symfony/http-client or guzzlehttp/guzzle.', $e);
+                }
+
+                $client = new CurlClient($this->responsesFor(), $this->streams(), self::DEFAULT_TIMEOUT);
+            }
+        }
+
+        return $this->client = $client;
+    }
+
+    /**
+     * The request factory, when it is also a response factory (nyholm/psr7,
+     * guzzle/psr7 and laminas are both); CurlClient discovers one otherwise.
+     */
+    private function responsesFor(): ?ResponseFactoryInterface
+    {
+        $requests = $this->requests();
+
+        return $requests instanceof ResponseFactoryInterface ? $requests : null;
     }
 
     private function requests(): RequestFactoryInterface

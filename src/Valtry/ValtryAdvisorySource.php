@@ -14,8 +14,10 @@ use Ruvelo\SecurityAdvisories\Exceptions\SourceUnavailable;
 use Ruvelo\SecurityAdvisories\Http\JsonClient;
 use Ruvelo\SecurityAdvisories\InstalledPackage;
 use Ruvelo\SecurityAdvisories\KevEntry;
+use Ruvelo\SecurityAdvisories\Note;
 use Ruvelo\SecurityAdvisories\Severity;
 use Ruvelo\SecurityAdvisories\Sources\AdvisorySource;
+use Ruvelo\SecurityAdvisories\Sources\EmitsNotes;
 use Ruvelo\SecurityAdvisories\Sources\PackagistAdvisorySource;
 use Ruvelo\SecurityAdvisories\Versions;
 use Throwable;
@@ -36,7 +38,7 @@ use Throwable;
  * Without a pinned key (Keys still holds a placeholder) nothing is sent at
  * all: an answer that can't be verified is worthless.
  */
-final class ValtryAdvisorySource implements AdvisorySource
+final class ValtryAdvisorySource implements AdvisorySource, EmitsNotes
 {
     public const URL = 'https://valtry.co.uk/api/advisories/v1/query';
 
@@ -75,6 +77,14 @@ final class ValtryAdvisorySource implements AdvisorySource
         $this->keys = Keys::decode($keys ?? Keys::PINNED);
     }
 
+    /** @var list<Note> */
+    private array $notes = [];
+
+    public function notes(): array
+    {
+        return $this->notes;
+    }
+
     public function supports(Ecosystem $ecosystem): bool
     {
         return $ecosystem === Ecosystem::Composer || $ecosystem === Ecosystem::Npm;
@@ -90,6 +100,7 @@ final class ValtryAdvisorySource implements AdvisorySource
 
     public function find(array $packages, bool $fresh = false): array
     {
+        $this->notes = [];
         $byEcosystem = [];
         foreach ($packages as $package) {
             if ($this->supports($package->ecosystem)) {
@@ -114,8 +125,12 @@ final class ValtryAdvisorySource implements AdvisorySource
                     // npm advisories keep no range string (as on the public path): match on Valtry's constraint.
                     $constraint = $advisory->affectedVersions ?? $item['affected'];
 
-                    if (Versions::affects($package->version, $constraint)) {
-                        $matches[] = new AdvisoryMatch($package, $advisory, Versions::fixedIn($package->version, $constraint));
+                    $affected = Versions::check($package->version, $constraint, $ecosystem);
+
+                    if ($affected === true) {
+                        $matches[] = new AdvisoryMatch($package, $advisory, Versions::fixedIn($package->version, $constraint, $ecosystem));
+                    } elseif ($affected === null) {
+                        $this->notes[] = Note::unreadableRange($package, $advisory, $constraint);
                     }
                 }
             }

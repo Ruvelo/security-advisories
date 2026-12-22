@@ -11,6 +11,7 @@ use Ruvelo\SecurityAdvisories\Ecosystem;
 use Ruvelo\SecurityAdvisories\Exceptions\SourceUnavailable;
 use Ruvelo\SecurityAdvisories\Http\JsonClient;
 use Ruvelo\SecurityAdvisories\InstalledPackage;
+use Ruvelo\SecurityAdvisories\Note;
 use Ruvelo\SecurityAdvisories\Severity;
 use Ruvelo\SecurityAdvisories\Versions;
 
@@ -19,7 +20,7 @@ use Ruvelo\SecurityAdvisories\Versions;
  * the GitHub Advisory Database and FriendsOfPHP. Only package names are sent;
  * the versions are matched here.
  */
-final class PackagistAdvisorySource implements AdvisorySource
+final class PackagistAdvisorySource implements AdvisorySource, EmitsNotes
 {
     public const URL = 'https://packagist.org/api/security-advisories/';
 
@@ -35,6 +36,14 @@ final class PackagistAdvisorySource implements AdvisorySource
         $this->cache = $cache ?? new ResponseCache();
     }
 
+    /** @var list<Note> */
+    private array $notes = [];
+
+    public function notes(): array
+    {
+        return $this->notes;
+    }
+
     public function supports(Ecosystem $ecosystem): bool
     {
         return $ecosystem === Ecosystem::Composer;
@@ -42,6 +51,7 @@ final class PackagistAdvisorySource implements AdvisorySource
 
     public function find(array $packages, bool $fresh = false): array
     {
+        $this->notes = [];
         $packages = array_values(array_filter($packages, fn (InstalledPackage $p): bool => $p->ecosystem === Ecosystem::Composer));
         $byName = $this->advisories(array_map(fn (InstalledPackage $p): string => $p->name, $packages), $fresh);
         $matches = [];
@@ -50,8 +60,12 @@ final class PackagistAdvisorySource implements AdvisorySource
             foreach ($byName[strtolower($package->name)] ?? [] as $advisory) {
                 $constraint = (string) $advisory->affectedVersions;
 
-                if (Versions::affects($package->version, $constraint)) {
+                $affected = Versions::check($package->version, $constraint);
+
+                if ($affected === true) {
                     $matches[] = new AdvisoryMatch($package, $advisory, Versions::fixedIn($package->version, $constraint));
+                } elseif ($affected === null) {
+                    $this->notes[] = Note::unreadableRange($package, $advisory, $constraint);
                 }
             }
         }

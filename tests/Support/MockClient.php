@@ -68,13 +68,38 @@ final class MockClient implements ClientInterface
 
         return $client
             ->on('POST', 'packagist.org/api/security-advisories', $client->fixture('packagist.json'))
-            ->on('POST', 'api.osv.dev/v1/querybatch', $client->fixture('osv-querybatch.json'))
+            ->on('POST', 'api.osv.dev/v1/querybatch', fn (RequestInterface $request): ResponseInterface => $client->osvBatch($request))
             ->on('GET', 'api.osv.dev/v1/vulns/', function (RequestInterface $request) use ($client): ResponseInterface {
                 $id = basename($request->getUri()->getPath());
 
                 return is_file(__DIR__.'/../fixtures/osv/'.$id.'.json') ? $client->fixture('osv/'.$id.'.json') : $client->json([], 404);
             })
             ->on('GET', 'cisa.gov', $client->fixture('kev.json'));
+    }
+
+    /**
+     * OSV's querybatch as recorded for the fixture package-lock.json, one
+     * result per query in the order asked, as the real API answers.
+     */
+    public function osvBatch(RequestInterface $request): ResponseInterface
+    {
+        /** @var array{packages: array<string, array{version?: string}>} $lock */
+        $lock = json_decode((string) file_get_contents(__DIR__.'/../fixtures/package-lock.json'), true);
+        /** @var array{results: list<array<mixed>>} $recorded */
+        $recorded = json_decode((string) file_get_contents(__DIR__.'/../fixtures/osv-querybatch.json'), true);
+
+        $byPackage = [];
+        foreach (array_values(array_filter(array_keys($lock['packages']), fn (string $path): bool => $path !== '')) as $i => $path) {
+            $byPackage[substr($path, strrpos($path, 'node_modules/') + 13).'@'.($lock['packages'][$path]['version'] ?? '')] = $recorded['results'][$i] ?? [];
+        }
+
+        /** @var array{queries: list<array{package: array{name: string}, version: string}>} $asked */
+        $asked = json_decode((string) $request->getBody(), true);
+
+        return $this->json(['results' => array_map(
+            fn (array $query): object => (object) ($byPackage[$query['package']['name'].'@'.$query['version']] ?? []),
+            $asked['queries'],
+        )]);
     }
 
     /**

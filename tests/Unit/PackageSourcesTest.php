@@ -86,13 +86,16 @@ class PackageSourcesTest extends TestCase
         $path = $this->write(['lockfileVersion' => 1, 'dependencies' => [
             'a' => ['version' => '1.0.0', 'dependencies' => ['b' => ['version' => '2.0.0', 'dev' => true]]],
             'local' => ['version' => 'file:../local'],
+            'lodash-old' => ['version' => 'npm:lodash@4.17.15'],
+            'scoped-old' => ['version' => 'npm:@scope/pkg@1.0.0-beta.1', 'dev' => true],
         ]]);
 
         $packages = (new NpmLockReader($path))->packages() ?? [];
 
-        $this->assertSame(['a', 'b'], array_map(fn (InstalledPackage $p): string => $p->name, $packages));
+        // An alias is the real package; a file or git install is kept, for the Scanner to list as unchecked.
+        $this->assertSame(['a@1.0.0', 'b@2.0.0', 'local@file:../local', 'lodash@4.17.15', '@scope/pkg@1.0.0-beta.1'], array_map(fn (InstalledPackage $p): string => $p->name.'@'.$p->version, $packages));
         $this->assertTrue($this->find($packages, 'b')?->isDev);
-        $this->assertCount(1, (new NpmLockReader($path, includeDev: false))->packages() ?? []);
+        $this->assertCount(3, (new NpmLockReader($path, includeDev: false))->packages() ?? []);
     }
 
     public function testAMissingLockfileIsNull(): void

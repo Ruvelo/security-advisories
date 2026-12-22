@@ -9,7 +9,8 @@ use Ruvelo\SecurityAdvisories\AdvisoryMatch;
 
 /**
  * Collapses the same vulnerability arriving from several sources into one
- * match: same package, and the same id, CVE or an overlapping alias.
+ * match: same package at the same version, and the same id, CVE or an
+ * overlapping alias.
  *
  * The match from the source with exact ranges (an affected-versions
  * constraint) wins, then the one that names a fix; aliases and links of the
@@ -30,7 +31,9 @@ final class MatchMerger
         $groupMatches = [];
 
         foreach ($matches as $match) {
-            $bucket = $match->advisory->ecosystem->value.':'.strtolower($match->package->name);
+            // Per installed version: two copies of a package (npm) are two
+            // installs, each with its own fix and dev flag.
+            $bucket = $match->advisory->ecosystem->value.':'.strtolower($match->package->name).'@'.$match->package->version;
             $ids = array_fill_keys(self::identifiers($match->advisory), true);
             $into = null;
 
@@ -176,6 +179,14 @@ final class MatchMerger
             links: $links,
         );
 
-        return new AdvisoryMatch($winner->package, $advisory, $fixedIn);
+        // A production copy outranks a dev-only one of the same version.
+        $package = $winner->package;
+        foreach ($group as $match) {
+            if ($package->isDev && ! $match->package->isDev) {
+                $package = $match->package;
+            }
+        }
+
+        return new AdvisoryMatch($package, $advisory, $fixedIn);
     }
 }

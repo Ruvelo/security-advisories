@@ -13,7 +13,7 @@
 composer require ruvelo/security-advisories
 ```
 
-You also need a PSR-18 client and PSR-17 factories. If your app has Symfony HttpClient or Guzzle, you have one; otherwise `composer require symfony/http-client nyholm/psr7`.
+You also need an HTTP client and PSR-17 factories. If your app has Symfony HttpClient or Guzzle, that is used; any other PSR-18 client is found by discovery; and with none at all, the built-in `Http\CurlClient` steps in when ext-curl is loaded. For the factories, `composer require nyholm/psr7` if your app has none.
 
 ## Usage
 
@@ -64,7 +64,7 @@ By default a scan asks **Valtry first** and the **public feeds** whenever Valtry
 
 | Path | Used for | What leaves your server |
 |---|---|---|
-| [Valtry Advisory API](https://valtry.co.uk/docs/api/advisories) (default) | Composer and npm packages, and whether each advisory is exploited (CISA KEV) | **Package names only**, and a random nonce. Never versions: they are matched locally with `composer/semver`. |
+| [Valtry Advisory API](https://valtry.co.uk/docs/api/advisories) (default) | Composer and npm packages, and whether each advisory is exploited (CISA KEV) | **Package names only**, and a random nonce. Never versions: they are matched locally (Composer versions with `composer/semver`, npm versions in SemVer order). |
 | [Packagist](https://packagist.org/apidoc#list-security-advisories) (fallback, or opted out) | Composer packages | **Package names only.** Versions are matched locally. |
 | [OSV.dev](https://osv.dev) (fallback, or opted out) | npm packages | **Names and exact versions** of npm packages, then advisory ids. |
 | [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (fallback, or opted out) | Exploited in the wild | Nothing: the whole catalogue is downloaded. |
@@ -96,9 +96,17 @@ or set `RUVELO_ADVISORIES_SOURCE=public` in the environment. The environment var
 
 Everything goes through the PSR-18 client you give it, and is cached with PSR-16 if you pass a cache (advisories one hour, KEV six hours, OSV details one week; change them with `Ttls`). No keys, no accounts, no other requests.
 
+### What is trusted, and how far
+
+- **Answers are bounded.** Anything over `JsonClient::MAX_BODY` (32 MB) is refused, whatever the client. Without a client of your own, requests give up after `JsonClient::DEFAULT_TIMEOUT` (30 seconds).
+- **`CurlClient` checks every redirect.** Never from https to http, never to another scheme, a POST only to the same host, and Authorization and Cookie headers are dropped when the host changes. It stops reading past its `maxBytes`, counted after decompression.
+- **Feed text is cleaned, not escaped.** Titles lose control characters (terminal escapes, line breaks, bidirectional overrides) and are capped at 500 characters; links that aren't http(s) are dropped. A title is still text from a feed: escape it for HTML as you would any input.
+- **`FileCache` only trusts its own files.** On POSIX systems it won't use a world-writable directory at all, and ignores files another user wrote, so nobody else on the machine can plant an answer. Either way it just misses. With your own PSR-16 cache, whoever can write to it can change what a scan sees: keep it private to the app.
+- **Nothing is silently skipped.** A version that can't be compared (a `dev-main` branch, a git or file install) is listed in `$report->unchecked`; an advisory whose affected versions can't be read becomes a `Note`. Neither is ever counted as "not affected".
+
 ## Extension points
 
-- **Another HTTP client:** any PSR-18 client with PSR-17 factories, through `JsonClient` (`Http\CurlClient` if the platform has none). Timeouts and redirects are the client's settings (see the 5 seconds above for Valtry).
+- **Another HTTP client:** any PSR-18 client with PSR-17 factories, through `JsonClient` (`Http\CurlClient` if the platform has none). With your own client, timeouts and redirects are its settings (see the 5 seconds above for Valtry).
 - **Another primary source:** `FallbackAdvisorySource` takes any `AdvisorySource` first and a list of fallbacks, and reports which answered through `ReportsOrigin`.
 - **Another cache:** any PSR-16 cache, through `Scanner::forProject(cache: ...)` or `ResponseCache` for the individual sources.
 - **Extension inventories:** implement `PackageSource`, or pass a list to `ExtensionList` (Joomla extensions, PrestaShop modules, Shopware plugins). Packages that are also Composer packages use `Ecosystem::Composer` and Packagist covers them.
@@ -125,9 +133,10 @@ $scanner = Scanner::forProject(
 );
 ```
 
-- **Unchecked packages.** An inventory entry whose ecosystem no source covers is listed in `$report->unchecked` (with the reason), and doesn't affect `isComplete()`. Only a source that fails does that.
+- **Unchecked packages.** An inventory entry whose ecosystem no source covers, and a Composer or npm package without a release version (`dev-main`, `2.x-dev`, a git or `file:` install), is listed in `$report->unchecked` with the reason, and doesn't affect `isComplete()`. Only a source that fails does that.
 - **Notes.** A source that also implements `Sources\EmitsNotes` returns `Note`s after each `find()` (`new Note('Affected versions unreadable, check by hand.', Ecosystem::Extension, 'acme/plugin', $url)`); they land in `$report->notes` and never block resolving.
-- **Same vulnerability, two sources.** The Scanner keeps one finding per package and vulnerability (same id, CVE or an overlapping alias): the source with exact ranges wins, aliases and links are merged and "exploited" is kept if either has it. Give `Advisory` its `aliases` so overlaps are found.
+- **Same vulnerability, two sources.** The Scanner keeps one finding per package and vulnerability (same id, CVE or an overlapping alias): the source with exact ranges wins, aliases and links are merged and "exploited" is kept if either has it. Give `Advisory` its `aliases` so overlaps are found. When two installed copies of an npm package are affected, the finding is the production copy's, so leaving dev dependencies out never hides it.
+- **Versions.** `Versions::check($version, $constraint, $ecosystem)` says `true`, `false` or `null` (can't be told); `affects()` and `fixedIn()` take the ecosystem too. Composer keeps Composer's semantics, as `composer audit` does; npm uses SemVer order, so `<15.0.1` covers `15.0.0-canary.5`.
 - **Persisting.** `$finding->toArray()` / `Finding::fromArray()` and `$report->toArray()` / `Report::fromArray()` are versioned (`v`) and read what 1.0 stored. Together with the Reconciler's `next()` and `lastSeen()` that is all an adapter needs to store.
 - **Package metadata.** `new InstalledPackage($ecosystem, $name, $version, metadata: ['active' => false, 'source' => 'zip'])` (or a `metadata` key in an `ExtensionList` array) arrives unchanged in `$finding->metadata`.
 - **Text feeds.** `$json->getText('Friends of Presta', $url)` returns the body as a string; `ResponseCache::rememberText()` caches it.

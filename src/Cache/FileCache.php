@@ -20,6 +20,11 @@ use Psr\SimpleCache\CacheInterface;
  *
  * The directory is created (owner only) on first write. It is meant for this
  * library's own cache directory: clear() removes every cache file in it.
+ *
+ * On POSIX systems entries are only trusted from a directory others can't
+ * write to: a world-writable directory (a shared /tmp) is not used at all,
+ * and a file owned by another user is ignored, so nobody else on the machine
+ * can plant an answer. Either way the cache just misses.
  */
 final class FileCache implements CacheInterface
 {
@@ -53,6 +58,10 @@ final class FileCache implements CacheInterface
         }
 
         if (! is_dir($this->directory) && ! @mkdir($this->directory, 0700, true) && ! is_dir($this->directory)) {
+            return false;
+        }
+
+        if (! $this->trustedDirectory()) {
             return false;
         }
 
@@ -134,7 +143,12 @@ final class FileCache implements CacheInterface
     private function read(string $key): ?array
     {
         $path = $this->path($key);
-        $raw = is_file($path) ? @file_get_contents($path) : false;
+
+        if (! is_file($path) || ! $this->trustedDirectory() || ! self::ours($path)) {
+            return null;
+        }
+
+        $raw = @file_get_contents($path);
 
         if ($raw === false) {
             return null;
@@ -155,6 +169,38 @@ final class FileCache implements CacheInterface
         }
 
         return [$entry[0], $entry[1]];
+    }
+
+    /**
+     * Not writable by everyone. Checked on every use: it's cheap, and the
+     * directory can change under a long-running worker. Windows reports
+     * every writable directory as 0777, so there it can't be told.
+     */
+    private function trustedDirectory(): bool
+    {
+        if (DIRECTORY_SEPARATOR !== '/') {
+            return true;
+        }
+
+        clearstatcache(true, $this->directory);
+        $mode = @fileperms($this->directory);
+
+        return $mode !== false && ($mode & 0o002) === 0;
+    }
+
+    /**
+     * Written by this process's user. Without POSIX functions (Windows) this
+     * can't be told, and the directory check alone applies.
+     */
+    private static function ours(string $path): bool
+    {
+        if (! function_exists('posix_geteuid')) {
+            return true;
+        }
+
+        $owner = @fileowner($path);
+
+        return $owner !== false && $owner === posix_geteuid();
     }
 
     private function path(string $key): string

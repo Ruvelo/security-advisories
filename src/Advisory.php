@@ -10,6 +10,15 @@ namespace Ruvelo\SecurityAdvisories;
  */
 final readonly class Advisory
 {
+    /** One line, without control characters (see Text::line()); still escape it for HTML. */
+    public string $title;
+
+    /** An http(s) link, or null when the source gave none or something else ("javascript:") */
+    public ?string $link;
+
+    /** @var list<string> Further http(s) references, besides $link */
+    public array $links;
+
     /**
      * @param string|null $affectedVersions A Composer constraint when the source gives one
      * @param string|null $fixedIn The version that fixes it, when the source says so directly
@@ -22,8 +31,8 @@ final readonly class Advisory
         public string $id,
         public Ecosystem $ecosystem,
         public string $package,
-        public string $title,
-        public ?string $link = null,
+        string $title,
+        ?string $link = null,
         public ?string $cve = null,
         public Severity $severity = Severity::NotRated,
         public ?string $affectedVersions = null,
@@ -32,8 +41,11 @@ final readonly class Advisory
         public ?KevEntry $kev = null,
         public bool $kevKnown = false,
         public array $aliases = [],
-        public array $links = [],
+        array $links = [],
     ) {
+        $this->title = Text::line($title);
+        $this->link = Text::url($link);
+        $this->links = Text::urls($links);
     }
 
     /**
