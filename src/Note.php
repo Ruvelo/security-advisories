@@ -20,6 +20,20 @@ final readonly class Note
     }
 
     /**
+     * "An advisory names this package, but whether this version is affected
+     * couldn't be told": the version or the advisory's range is unreadable.
+     */
+    public static function unreadableRange(InstalledPackage $package, Advisory $advisory, string $constraint): self
+    {
+        return new self(
+            Text::line("{$advisory->id} names {$package->name}, but whether {$package->version} is affected couldn't be told from its affected versions (\"{$constraint}\"). Check by hand."),
+            $package->ecosystem,
+            $package->name,
+            $advisory->link,
+        );
+    }
+
+    /**
      * @return array{message: string, ecosystem: string|null, package: string|null, link: string|null}
      */
     public function toArray(): array

@@ -151,6 +151,17 @@ final class Scanner
                 continue;
             }
 
+            // A branch or a git checkout has no release number to compare
+            // with advisories: say so rather than report it as clean.
+            $packages = array_values(array_filter($packages, function (InstalledPackage $package) use ($ecosystem, &$unchecked): bool {
+                if ($ecosystem === Ecosystem::Extension || Versions::comparable($package->version, $ecosystem)) {
+                    return true;
+                }
+
+                $unchecked[] = new UncheckedPackage($package, self::uncomparable($package));
+
+                return false;
+            }));
             $complete = true;
             foreach ($sources as $source) {
                 try {
@@ -206,8 +217,13 @@ final class Scanner
 
             $finding = Finding::from($match, $kev);
 
-            // The same advisory can match two installed copies (npm): report it once.
-            $findings[$finding->key()] ??= $finding;
+            // The same advisory can match two installed copies (npm): report it
+            // once, as the production copy if there is one, so filtering out dev
+            // dependencies never hides it.
+            $known = $findings[$finding->key()] ?? null;
+            if ($known === null || ($known->isDev && ! $finding->isDev)) {
+                $findings[$finding->key()] = $finding;
+            }
         }
 
         return new Report(array_values($findings), $counts, $checked, $problems, $kevChecked, new DateTimeImmutable(), $origins, $unchecked, self::distinct($notes));
@@ -256,6 +272,15 @@ final class Scanner
         }
 
         return array_values($seen);
+    }
+
+    private static function uncomparable(InstalledPackage $package): string
+    {
+        if ($package->ecosystem === Ecosystem::Composer) {
+            return "Installed from a branch ({$package->version}), not a release: advisories name releases, so it wasn't checked. Check its commits for security fixes by hand.";
+        }
+
+        return "Installed from {$package->version}, not a registry release, so its version couldn't be compared with advisories. Check it by hand.";
     }
 
     private function capitalised(Ecosystem $ecosystem): string

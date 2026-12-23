@@ -318,7 +318,7 @@ class ValtrySourceTest extends TestCase
         $report = Scanner::forProject(self::FIXTURES, $this->http(), null, false)->scan();
         $public = Scanner::forProject(self::FIXTURES, $this->http(), null, false, source: 'public')->scan();
 
-        $this->assertTrue($report->isComplete());
+        $this->assertTrue($report->isComplete(), implode(' | ', $report->problems));
         $this->assertEquals($public->findings, $report->findings);
         $this->assertSame('public', $report->source);
     }

@@ -10,8 +10,14 @@ use Composer\Semver\VersionParser;
 use Throwable;
 
 /**
- * Version arithmetic for advisories, on top of composer/semver: whether an
- * installed version is affected, and which release fixes it.
+ * Version arithmetic for advisories: whether an installed version is
+ * affected, and which release fixes it.
+ *
+ * Composer versions go through composer/semver, as `composer audit` does.
+ * npm versions follow SemVer 2.0 ordering instead, because Composer can't
+ * read npm's free-form pre-releases ("15.0.0-canary.5"): pass
+ * Ecosystem::Npm. A constraint is ranges joined by "|" or "||", each a list
+ * of comparisons joined by "," or spaces (">=1.0.0,<1.2.3|>=2.0.0,<2.0.4").
  */
 final class Versions
 {
@@ -20,19 +26,33 @@ final class Versions
 
     /**
      * Whether a constraint like ">=3.0.0,<3.6.4|<2.5.8" covers the version.
-     * Versions or constraints Composer can't parse (a "dev-main" branch) are
-     * never matched rather than guessed.
+     * False when it can't be told (a "dev-main" branch, an unreadable
+     * constraint): use check() to tell that apart from "not affected".
      */
-    public static function affects(string $version, string $constraint): bool
+    public static function affects(string $version, string $constraint, Ecosystem $ecosystem = Ecosystem::Composer): bool
     {
+        return self::check($version, $constraint, $ecosystem) === true;
+    }
+
+    /**
+     * Whether the constraint covers the version: true, false, or null when
+     * the version or the constraint can't be compared, so that a source can
+     * say "check by hand" instead of staying silent.
+     */
+    public static function check(string $version, string $constraint, Ecosystem $ecosystem = Ecosystem::Composer): ?bool
+    {
+        if ($ecosystem === Ecosystem::Npm) {
+            return self::npmSatisfies($version, $constraint);
+        }
+
         if (! self::comparable($version)) {
-            return false;
+            return null;
         }
 
         try {
             return Semver::satisfies($version, $constraint);
         } catch (Throwable) {
-            return false;
+            return null;
         }
     }
 
@@ -48,9 +68,9 @@ final class Versions
      * When the advisory only names the last affected release ("<=2.10.1"),
      * the answer is ">2.10.1". Null when it can't be told (">=1.0", "=2.4.9").
      */
-    public static function fixedIn(string $version, string $constraint): ?string
+    public static function fixedIn(string $version, string $constraint, Ecosystem $ecosystem = Ecosystem::Composer): ?string
     {
-        if (! self::affects($version, $constraint)) {
+        if (! self::affects($version, $constraint, $ecosystem)) {
             return null;
         }
 
@@ -65,27 +85,48 @@ final class Versions
             $lastAffected = null;
 
             foreach ($groups as $group) {
-                if (! self::affects($candidate, $group)) {
+                if (! self::affects($candidate, $group, $ecosystem)) {
                     continue;
                 }
 
-                if (preg_match('/(?:^|[\s,])<(?!=)\s*v?(\d[^\s,|<>=]*)/', $group, $m) === 1 && self::comparable($m[1])) {
-                    if ($bound === null || Comparator::lessThan($m[1], $bound)) {
+                if (preg_match('/(?:^|[\s,])<(?!=)\s*v?(\d[^\s,|<>=]*)/', $group, $m) === 1 && self::comparable($m[1], $ecosystem)) {
+                    if ($bound === null || self::lessThan($m[1], $bound, $ecosystem)) {
                         $bound = $m[1];
                     }
-                } elseif (preg_match('/(?:^|[\s,])<=\s*v?(\d[^\s,|<>=]*)/', $group, $m) === 1 && self::comparable($m[1])) {
-                    if ($lastAffected === null || Comparator::lessThan($m[1], $lastAffected)) {
+                } elseif (preg_match('/(?:^|[\s,])<=\s*v?(\d[^\s,|<>=]*)/', $group, $m) === 1 && self::comparable($m[1], $ecosystem)) {
+                    if ($lastAffected === null || self::lessThan($m[1], $lastAffected, $ecosystem)) {
                         $lastAffected = $m[1];
                     }
                 }
             }
 
-            if ($bound === null) {
-                // Only the last affected release is known: the fix is whatever came after it.
-                return $lastAffected !== null ? '>'.$lastAffected : null;
+            // Only the last affected release of a range is known ("<=2.10.1").
+            // When another range picks up right after it, follow that one.
+            while ($bound === null && $lastAffected !== null) {
+                if (++$hop >= self::MAX_HOPS) {
+                    return null;
+                }
+
+                $next = self::continuation($lastAffected, $groups, $ecosystem);
+
+                if ($next === null) {
+                    return '>'.$lastAffected;
+                }
+
+                if ($next === []) {
+                    return null;
+                }
+
+                [$inclusive, $upper] = $next;
+                $lastAffected = $inclusive ? $upper : null;
+                $bound = $inclusive ? null : $upper;
             }
 
-            if (! self::affects($bound, $constraint)) {
+            if ($bound === null) {
+                return null;
+            }
+
+            if (! self::affects($bound, $constraint, $ecosystem)) {
                 return $bound;
             }
 
@@ -139,8 +180,12 @@ final class Versions
         return null;
     }
 
-    public static function comparable(string $version): bool
+    public static function comparable(string $version, Ecosystem $ecosystem = Ecosystem::Composer): bool
     {
+        if ($ecosystem === Ecosystem::Npm) {
+            return self::npmParse($version) !== null;
+        }
+
         try {
             (new VersionParser())->normalize($version);
         } catch (Throwable) {
@@ -158,5 +203,194 @@ final class Versions
 
         return ($introduced === '0' || Comparator::greaterThanOrEqualTo($version, $introduced))
             && Comparator::lessThan($version, $fixed);
+    }
+
+    /**
+     * The upper bound of a range that starts right after the last affected
+     * release X: ">X" or ">=" the next patch release. Null when none does;
+     * an empty list when that range has no upper bound.
+     *
+     * @param list<string> $groups
+     * @return array{0: bool, 1: string}|array{}|null Whether the bound is inclusive ("<="), and the bound
+     */
+    private static function continuation(string $last, array $groups, Ecosystem $ecosystem): ?array
+    {
+        foreach ($groups as $group) {
+            if (preg_match('/(?:^|[\s,])>(=?)\s*v?(\d[^\s,|<>=]*)/', $group, $lower) !== 1 || ! self::comparable($lower[2], $ecosystem)) {
+                continue;
+            }
+
+            $touches = $lower[1] === ''
+                ? ! self::lessThan($lower[2], $last, $ecosystem) && ! self::lessThan($last, $lower[2], $ecosystem)
+                : self::nextPatch($last, $lower[2]);
+
+            if (! $touches) {
+                continue;
+            }
+
+            if (preg_match('/(?:^|[\s,])<(=?)\s*v?(\d[^\s,|<>=]*)/', $group, $upper) !== 1 || ! self::comparable($upper[2], $ecosystem)) {
+                return [];
+            }
+
+            return [$upper[1] === '=', $upper[2]];
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether $to is the patch release right after $from ("1.2.3", "1.2.4").
+     */
+    private static function nextPatch(string $from, string $to): bool
+    {
+        $a = self::npmParse($from);
+        $b = self::npmParse($to);
+
+        return $a !== null && $b !== null && $a[3] === [] && $b[3] === []
+            && $a[0] === $b[0] && $a[1] === $b[1] && $b[2] === $a[2] + 1;
+    }
+
+    private static function lessThan(string $a, string $b, Ecosystem $ecosystem): bool
+    {
+        if ($ecosystem === Ecosystem::Npm) {
+            $x = self::npmParse($a);
+            $y = self::npmParse($b);
+
+            return $x !== null && $y !== null && self::npmCompare($x, $y) < 0;
+        }
+
+        return Comparator::lessThan($a, $b);
+    }
+
+    /**
+     * SemVer 2.0: "1.2.3", "v1.2.3", "1.2.3-canary.5", "1.2.3+build". In
+     * constraints "1" and "1.2" are read as "1.0.0" and "1.2.0".
+     *
+     * @return array{0: int, 1: int, 2: int, 3: list<int|string>}|null
+     */
+    private static function npmParse(string $version, bool $partial = false): ?array
+    {
+        $pattern = $partial
+            ? '/^v?(\d{1,15})(?:\.(\d{1,15})(?:\.(\d{1,15})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?)?)?(?:\+[0-9A-Za-z.-]+)?$/'
+            : '/^v?(\d{1,15})\.(\d{1,15})\.(\d{1,15})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/';
+
+        if (preg_match($pattern, trim($version), $m) !== 1) {
+            return null;
+        }
+
+        $pre = [];
+        foreach (($m[4] ?? '') !== '' ? explode('.', $m[4]) : [] as $part) {
+            $pre[] = ctype_digit($part) && strlen($part) <= 15 ? (int) $part : $part;
+        }
+
+        return [(int) $m[1], (int) ($m[2] ?? 0), (int) ($m[3] ?? 0), $pre];
+    }
+
+    /**
+     * @param array{0: int, 1: int, 2: int, 3: list<int|string>} $a
+     * @param array{0: int, 1: int, 2: int, 3: list<int|string>} $b
+     */
+    private static function npmCompare(array $a, array $b): int
+    {
+        $core = [$a[0], $a[1], $a[2]] <=> [$b[0], $b[1], $b[2]];
+
+        if ($core !== 0) {
+            return $core;
+        }
+
+        // A pre-release comes before its release.
+        if ($a[3] === [] || $b[3] === []) {
+            return ($a[3] === [] ? 1 : 0) - ($b[3] === [] ? 1 : 0);
+        }
+
+        foreach ($a[3] as $i => $x) {
+            if (! array_key_exists($i, $b[3])) {
+                return 1;
+            }
+
+            $y = $b[3][$i];
+
+            if (is_int($x) && is_int($y)) {
+                $order = $x <=> $y;
+            } elseif (is_int($x)) {
+                $order = -1;
+            } elseif (is_int($y)) {
+                $order = 1;
+            } else {
+                $order = strcmp($x, $y) <=> 0;
+            }
+
+            if ($order !== 0) {
+                return $order;
+            }
+        }
+
+        return count($a[3]) < count($b[3]) ? -1 : 0;
+    }
+
+    /**
+     * Ranges are compared in plain SemVer order, as GitHub's advisory
+     * database and OSV do: "<15.0.1" covers "15.0.0-canary.5". Null when the
+     * version or any comparison in a range that could decide it is unreadable.
+     */
+    private static function npmSatisfies(string $version, string $constraint): ?bool
+    {
+        $installed = self::npmParse($version);
+
+        if ($installed === null) {
+            return null;
+        }
+
+        $unknown = false;
+        $groups = preg_split('/\s*\|\|?\s*/', trim($constraint)) ?: [];
+
+        foreach ($groups as $group) {
+            $group = trim($group);
+
+            if ($group === '') {
+                continue;
+            }
+
+            if (preg_match('/^(\S+)\s+-\s+(\S+)$/', $group, $hyphen) === 1) {
+                $group = '>='.$hyphen[1].' <='.$hyphen[2];
+            }
+
+            $group = (string) preg_replace('/(<=|>=|!=|==|<|>|=)\s+/', '$1', $group);
+            $result = true;
+
+            foreach (preg_split('/[\s,]+/', $group) ?: [] as $comparison) {
+                if ($comparison === '' || $comparison === '*') {
+                    continue;
+                }
+
+                if (preg_match('/^(<=|>=|!=|==|<|>|=)?(.+)$/', $comparison, $m) !== 1 || ($bound = self::npmParse($m[2], true)) === null) {
+                    $result = null;
+                    continue;
+                }
+
+                $order = self::npmCompare($installed, $bound);
+                $holds = match ($m[1]) {
+                    '<' => $order < 0,
+                    '<=' => $order <= 0,
+                    '>' => $order > 0,
+                    '>=' => $order >= 0,
+                    '!=' => $order !== 0,
+                    default => $order === 0,
+                };
+
+                if (! $holds) {
+                    $result = false;
+                    break;
+                }
+            }
+
+            if ($result === true) {
+                return true;
+            }
+
+            $unknown = $unknown || $result === null;
+        }
+
+        return $unknown ? null : false;
     }
 }

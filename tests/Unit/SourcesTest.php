@@ -287,7 +287,7 @@ class SourcesTest extends TestCase
         (new KevCatalogue($this->http()))->lookup(['CVE-2025-54068']);
     }
 
-    public function testWithoutAnHttpClientTheErrorSaysWhatToInstall(): void
+    public function testWithoutAnHttpClientCurlStepsInOrTheErrorSaysWhatToInstall(): void
     {
         try {
             \Http\Discovery\Psr18ClientDiscovery::find();
@@ -295,11 +295,21 @@ class SourcesTest extends TestCase
         } catch (\Throwable) {
         }
 
+        if (class_exists('Symfony\\Component\\HttpClient\\Psr18Client') || class_exists('GuzzleHttp\\Client')) {
+            $this->markTestSkipped('Symfony HttpClient or Guzzle is installed here.');
+        }
+
         try {
-            (new JsonClient())->get('Test', 'https://example.com');
+            // Nothing listens on port 1: no request leaves the machine.
+            (new JsonClient(tries: 1))->get('Test', 'http://127.0.0.1:1/');
             $this->fail('No exception');
         } catch (SourceUnavailable $e) {
-            $this->assertStringContainsString('PSR-18 client', $e->getMessage());
+            if (\Ruvelo\SecurityAdvisories\Http\CurlClient::isAvailable()) {
+                $this->assertStringNotContainsString('PSR-18 client', $e->getMessage(), 'CurlClient was used');
+                $this->assertMatchesRegularExpression('/connect/i', $e->getMessage(), 'curl tried to connect');
+            } else {
+                $this->assertStringContainsString('PSR-18 client', $e->getMessage());
+            }
             $this->assertCount(0, $this->client->requests);
         }
     }

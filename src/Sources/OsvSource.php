@@ -27,6 +27,9 @@ final class OsvSource implements AdvisorySource
     /** OSV's limit per batch query. */
     public const BATCH = 1000;
 
+    /** Pages followed for one batch before giving up. */
+    private const MAX_PAGES = 20;
+
     private readonly JsonClient $http;
     private readonly ResponseCache $cache;
     private readonly string $base;
@@ -50,7 +53,7 @@ final class OsvSource implements AdvisorySource
 
         foreach (array_chunk($packages, self::BATCH) as $batch) {
             $results = $this->cache->remember(
-                'osv.'.sha1(implode(',', array_map(fn (InstalledPackage $p): string => $p->name.'@'.$p->version, $batch))),
+                'osv.v2.'.sha1((string) json_encode(array_map(fn (InstalledPackage $p): array => [$p->name, $p->version], $batch))),
                 $this->cache->ttls->advisories,
                 $fresh,
                 fn (): array => $this->query($batch),
@@ -91,21 +94,40 @@ final class OsvSource implements AdvisorySource
             'version' => $p->version,
         ], $batch);
 
-        $results = $this->http->postJson('OSV', $this->base.'/querybatch', ['queries' => $queries])['results'] ?? null;
-
-        if (! is_array($results)) {
-            throw SourceUnavailable::because('OSV', 'its answer has no "results" list');
-        }
-
         $ids = [];
-        foreach (array_values($results) as $i => $result) {
-            $vulns = is_array($result) && is_array($result['vulns'] ?? null) ? $result['vulns'] : [];
+        $pending = array_keys($queries);
 
-            foreach ($vulns as $vuln) {
-                if (is_array($vuln) && is_string($vuln['id'] ?? null)) {
-                    $ids[$i][] = [$vuln['id'], is_string($vuln['modified'] ?? null) ? $vuln['modified'] : ''];
+        // OSV pages long answers: a result with "next_page_token" has more
+        // advisories, asked for again with that token.
+        for ($page = 0; $pending !== []; $page++) {
+            if ($page >= self::MAX_PAGES) {
+                throw SourceUnavailable::because('OSV', 'it kept paging its answer');
+            }
+
+            $results = $this->http->postJson('OSV', $this->base.'/querybatch', ['queries' => array_map(fn (int $i): array => $queries[$i], $pending)])['results'] ?? null;
+
+            if (! is_array($results) || ! array_is_list($results) || count($results) !== count($pending)) {
+                throw SourceUnavailable::because('OSV', 'its answer doesn\'t have one result per package asked about');
+            }
+
+            $next = [];
+            foreach ($results as $n => $result) {
+                $i = $pending[$n];
+                $vulns = is_array($result) && is_array($result['vulns'] ?? null) ? $result['vulns'] : [];
+
+                foreach ($vulns as $vuln) {
+                    if (is_array($vuln) && is_string($vuln['id'] ?? null)) {
+                        $ids[$i][] = [$vuln['id'], is_string($vuln['modified'] ?? null) ? $vuln['modified'] : ''];
+                    }
+                }
+
+                if (is_array($result) && is_string($result['next_page_token'] ?? null) && $result['next_page_token'] !== '') {
+                    $queries[$i]['page_token'] = $result['next_page_token'];
+                    $next[] = $i;
                 }
             }
+
+            $pending = $next;
         }
 
         return $ids;
@@ -147,9 +169,36 @@ final class OsvSource implements AdvisorySource
             title: $summary ?? $id,
             link: $ghsa !== null ? 'https://github.com/advisories/'.$ghsa : 'https://osv.dev/vulnerability/'.rawurlencode($id),
             cve: $cve !== null ? strtoupper($cve) : null,
-            severity: Severity::parse($severity),
+            severity: self::severity($id, $severity, $vuln),
             fixedIn: Versions::fixedInOsv($affected, $package->name, $package->version),
             reportedAt: is_string($vuln['published'] ?? null) ? $vuln['published'] : null,
         );
+    }
+
+    /**
+     * The database's own rating, else one from a CVSS 3 vector. A malicious
+     * package (OSV's MAL- records) is critical: installing it is the attack.
+     *
+     * @param array<mixed> $vuln
+     */
+    private static function severity(string $id, ?string $label, array $vuln): Severity
+    {
+        if (str_starts_with($id, 'MAL-')) {
+            return Severity::Critical;
+        }
+
+        $parsed = Severity::parse($label);
+
+        if ($parsed !== Severity::NotRated) {
+            return $parsed;
+        }
+
+        foreach (is_array($vuln['severity'] ?? null) ? $vuln['severity'] : [] as $entry) {
+            if (is_array($entry) && is_string($entry['score'] ?? null) && ($cvss = Severity::fromCvss($entry['score'])) !== null) {
+                return $cvss;
+            }
+        }
+
+        return Severity::NotRated;
     }
 }

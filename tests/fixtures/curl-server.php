@@ -29,6 +29,24 @@ switch ($path) {
     case '/loop':
         header('Location: /loop', true, 302);
         break;
+    case '/headers':
+        header('Content-Type: application/json');
+        echo json_encode(['host' => $_SERVER['HTTP_HOST'] ?? null]);
+        break;
+    case '/big':
+        echo str_repeat('x', 300_000);
+        break;
+    case '/bomb':
+        // 3 KB on the wire, 3 MB once inflated.
+        header('Content-Encoding: gzip');
+        echo gzencode(str_repeat("\0", 3_000_000), 9);
+        break;
+    case '/post-307':
+        header('Location: /echo', true, 307);
+        break;
+    case '/post-303':
+        header('Location: /echo', true, 303);
+        break;
     case '/missing':
         http_response_code(404);
         echo 'nope';

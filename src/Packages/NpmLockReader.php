@@ -108,8 +108,17 @@ final class NpmLockReader implements PackageSource
                 continue;
             }
 
-            if (is_string($entry['version'] ?? null) && $entry['version'] !== '' && ! str_contains($entry['version'], ':')) {
-                $packages[] = new InstalledPackage(Ecosystem::Npm, $name, $entry['version'], ($entry['dev'] ?? false) === true);
+            if (is_string($entry['version'] ?? null) && $entry['version'] !== '') {
+                $version = $entry['version'];
+
+                // An alias ("lodash-old": "npm:lodash@4.17.15") is that package at that version.
+                if (preg_match('/^npm:((?:@[^\/@\s]+\/)?[^\/@\s]+)@(\S+)$/', $version, $alias) === 1) {
+                    [, $name, $version] = $alias;
+                }
+
+                // Anything else with a colon is a git, file or URL install: kept, so the
+                // Scanner lists it as unchecked instead of it disappearing.
+                $packages[] = new InstalledPackage(Ecosystem::Npm, $name, $version, ($entry['dev'] ?? false) === true);
             }
 
             if (is_array($entry['dependencies'] ?? null)) {
