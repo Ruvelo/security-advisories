@@ -23,6 +23,17 @@ final readonly class KevEntry
     }
 
     /**
+     * Whether CISA's due date for patching has passed: it was due before
+     * $today (now by default). False without a due date.
+     */
+    public function isOverdue(?DateTimeImmutable $today = null): bool
+    {
+        $today ??= new DateTimeImmutable('now', new DateTimeZone('UTC'));
+
+        return $this->dueDate !== null && $this->dueDate->format('Y-m-d') < $today->format('Y-m-d');
+    }
+
+    /**
      * @param array<mixed> $data An item of the catalogue's "vulnerabilities" list
      */
     public static function fromCatalogue(array $data): ?self

@@ -185,4 +185,13 @@ class ModelTest extends TestCase
         $this->assertTrue($malicious->toArray()['malicious']);
         $this->assertTrue(Finding::fromArray($byAlias->toArray())?->isMalicious());
     }
+
+    public function testAKevEntryIsOverdueAfterItsDueDate(): void
+    {
+        $kev = self::kev(); // due 2026-04-03
+
+        $this->assertFalse($kev->isOverdue(new DateTimeImmutable('2026-04-03 23:00')));
+        $this->assertTrue($kev->isOverdue(new DateTimeImmutable('2026-04-04')));
+        $this->assertFalse((new KevEntry('CVE-2026-0002', 'No date', new DateTimeImmutable('2026-01-01')))->isOverdue(new DateTimeImmutable('2030-01-01')));
+    }
 }
