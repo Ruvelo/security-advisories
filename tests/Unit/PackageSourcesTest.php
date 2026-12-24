@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace Ruvelo\SecurityAdvisories\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use Ruvelo\SecurityAdvisories\Advisory;
+use Ruvelo\SecurityAdvisories\AdvisoryMatch;
 use Ruvelo\SecurityAdvisories\Ecosystem;
 use Ruvelo\SecurityAdvisories\Exceptions\PackagesUnreadable;
 use Ruvelo\SecurityAdvisories\Exceptions\SecurityAdvisoriesException;
+use Ruvelo\SecurityAdvisories\Finding;
 use Ruvelo\SecurityAdvisories\InstalledPackage;
 use Ruvelo\SecurityAdvisories\Packages\ComposerLockReader;
 use Ruvelo\SecurityAdvisories\Packages\ExtensionList;
 use Ruvelo\SecurityAdvisories\Packages\NpmLockReader;
+use Ruvelo\SecurityAdvisories\Scanner;
+use Ruvelo\SecurityAdvisories\Tests\Support\StubSource;
 
 class PackageSourcesTest extends TestCase
 {
@@ -76,9 +81,69 @@ class PackageSourcesTest extends TestCase
 
         $packages = (new NpmLockReader($path))->packages() ?? [];
 
-        $this->assertSame(['@scope/pkg@1.2.3', 'b@2.0.0'], array_map(fn (InstalledPackage $p): string => $p->name.'@'.$p->version, $packages));
+        // The link is kept, for the Scanner to list as unchecked (see testNpmLockV3InstallsFromOutsideTheRegistry).
+        $this->assertSame(['@scope/pkg@1.2.3', 'b@2.0.0', 'linked@link:packages/linked'], array_map(fn (InstalledPackage $p): string => $p->name.'@'.$p->version, $packages));
         $this->assertFalse($this->find($packages, 'b')?->isDev, 'A production copy wins over a dev copy');
-        $this->assertCount(2, (new NpmLockReader($path, includeDev: false))->packages() ?? []);
+        $this->assertCount(3, (new NpmLockReader($path, includeDev: false))->packages() ?? []);
+    }
+
+    public function testNpmLockV3InstallsFromOutsideTheRegistry(): void
+    {
+        $path = $this->write([
+            'lockfileVersion' => 3,
+            'packages' => [
+                '' => ['name' => 'app', 'version' => '1.0.0'],
+                'node_modules/registry' => ['version' => '1.0.0', 'resolved' => 'https://registry.npmjs.org/registry/-/registry-1.0.0.tgz'],
+                'node_modules/private' => ['version' => '2.0.0', 'resolved' => 'https://npm.example.com/private/-/private-2.0.0.tgz'],
+                'node_modules/bundled' => ['version' => '3.0.0', 'inBundle' => true],
+                'node_modules/over-ssh' => ['version' => '4.17.15', 'resolved' => 'git+ssh://git@github.com/acme/over-ssh.git#1a2b3c4d'],
+                'node_modules/over-https' => ['version' => '1.0.0', 'resolved' => 'git+https://deploy:s3cret@github.com/acme/over-https.git#5e6f7a8b', 'dev' => true],
+                'node_modules/shorthand' => ['version' => '0.3.0', 'resolved' => 'github:acme/shorthand#9c0d1e2f'],
+                'node_modules/tarball' => ['version' => '1.2.0', 'resolved' => 'file:vendor/tarball-1.2.0.tgz'],
+                'node_modules/ui' => ['resolved' => 'packages/ui', 'link' => true],
+                'packages/ui' => ['name' => 'ui', 'version' => '0.1.0'],
+            ],
+        ]);
+
+        $packages = (new NpmLockReader($path))->packages() ?? [];
+
+        $this->assertSame([
+            'registry@1.0.0',
+            'private@2.0.0',
+            'bundled@3.0.0',
+            'over-ssh@git+ssh://github.com/acme/over-ssh.git#1a2b3c4d',
+            'over-https@git+https://github.com/acme/over-https.git#5e6f7a8b',
+            'shorthand@github:acme/shorthand#9c0d1e2f',
+            'tarball@file:vendor/tarball-1.2.0.tgz',
+            'ui@link:packages/ui',
+        ], array_map(fn (InstalledPackage $p): string => $p->name.'@'.$p->version, $packages), 'Credentials never reach the report');
+
+        // Listed as unchecked, never matched as the registry release their package.json names.
+        $scanner = new Scanner([new NpmLockReader($path)], [new StubSource([Ecosystem::Npm], fn (array $packages): array => array_map(
+            fn (InstalledPackage $p): AdvisoryMatch => new AdvisoryMatch($p, new Advisory('GHSA-any', Ecosystem::Npm, $p->name, 'Anything')),
+            $packages,
+        ))]);
+        $report = $scanner->scan();
+
+        $this->assertSame(['bundled', 'private', 'registry'], $this->sortedNames($report->findings));
+        $this->assertSame(['over-https', 'over-ssh', 'shorthand', 'tarball', 'ui'], $this->sortedNames(array_map(fn ($u) => $u->package, $report->unchecked)));
+        $this->assertTrue($report->isComplete());
+        $this->assertStringContainsString('not a registry release', $report->unchecked[0]->reason);
+
+        $ui = array_values(array_filter($report->unchecked, fn ($u): bool => $u->package->name === 'ui'))[0];
+        $this->assertStringContainsString('A link to packages/ui', $ui->reason);
+    }
+
+    /**
+     * @param list<Finding|InstalledPackage> $items
+     * @return list<string>
+     */
+    private function sortedNames(array $items): array
+    {
+        $names = array_map(fn (Finding|InstalledPackage $item): string => $item instanceof InstalledPackage ? $item->name : $item->package, $items);
+        sort($names);
+
+        return $names;
     }
 
     public function testNpmLockV1(): void

@@ -12,6 +12,11 @@ use Ruvelo\SecurityAdvisories\InstalledPackage;
  * Reads the exact versions npm installed from package-lock.json, lockfile
  * versions 1 to 3, including packages nested under other packages. A missing
  * file is normal: not every project has one.
+ *
+ * Git, GitHub, file and link installs have no registry release to compare
+ * with advisories: they are kept with where they come from as the version
+ * ("git+ssh://github.com/acme/lib.git#1a2b3c", "link:packages/ui"), so the
+ * Scanner lists them as unchecked.
  */
 final class NpmLockReader implements PackageSource
 {
@@ -74,7 +79,7 @@ final class NpmLockReader implements PackageSource
         $packages = [];
 
         foreach ($entries as $path => $entry) {
-            if (! is_string($path) || $path === '' || ! is_array($entry) || ($entry['link'] ?? false) === true) {
+            if (! is_string($path) || $path === '' || ! is_array($entry)) {
                 continue;
             }
 
@@ -82,6 +87,17 @@ final class NpmLockReader implements PackageSource
             $fromPath = $this->nameFromPath($path);
             $name = is_string($entry['name'] ?? null) ? $entry['name'] : $fromPath;
             $version = $entry['version'] ?? null;
+            $resolved = is_string($entry['resolved'] ?? null) ? trim($entry['resolved']) : '';
+
+            // A link to a workspace or a folder: kept, so the Scanner lists it as unchecked.
+            if (($entry['link'] ?? false) === true) {
+                $name = $fromPath;
+                $version = 'link:'.($resolved !== '' ? self::spec($resolved) : $path);
+            } elseif ($resolved !== '' && preg_match('#^https?://#i', $resolved) !== 1) {
+                // A git, GitHub or file install: its "version" is whatever its package.json
+                // says, not a registry release, so it must not be matched as one.
+                $version = self::spec($resolved);
+            }
 
             if ($fromPath === null || $name === null || ! is_string($version) || $version === '') {
                 continue;
@@ -116,6 +132,10 @@ final class NpmLockReader implements PackageSource
                     [, $name, $version] = $alias;
                 }
 
+                if (str_contains($version, ':')) {
+                    $version = self::spec($version);
+                }
+
                 // Anything else with a colon is a git, file or URL install: kept, so the
                 // Scanner lists it as unchecked instead of it disappearing.
                 $packages[] = new InstalledPackage(Ecosystem::Npm, $name, $version, ($entry['dev'] ?? false) === true);
@@ -127,6 +147,15 @@ final class NpmLockReader implements PackageSource
         }
 
         return $packages;
+    }
+
+    /**
+     * Where a git, file or link install comes from, as shown in the report:
+     * credentials in a URL ("git+https://user:token@host/...") are left out.
+     */
+    private static function spec(string $resolved): string
+    {
+        return (string) preg_replace('#^([a-z][a-z0-9+.-]*://)[^/@\s]*@#i', '$1', $resolved);
     }
 
     /**

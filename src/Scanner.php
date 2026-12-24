@@ -280,6 +280,10 @@ final class Scanner
             return "Installed from a branch ({$package->version}), not a release: advisories name releases, so it wasn't checked. Check its commits for security fixes by hand.";
         }
 
+        if (str_starts_with($package->version, 'link:')) {
+            return 'A link to '.substr($package->version, 5).' (a workspace or a local folder), not a registry release, so it wasn\'t checked. Check its own dependencies by hand.';
+        }
+
         return "Installed from {$package->version}, not a registry release, so its version couldn't be compared with advisories. Check it by hand.";
     }
 
