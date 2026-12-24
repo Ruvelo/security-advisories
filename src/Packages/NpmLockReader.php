@@ -9,8 +9,8 @@ use Ruvelo\SecurityAdvisories\Exceptions\PackagesUnreadable;
 use Ruvelo\SecurityAdvisories\InstalledPackage;
 
 /**
- * Reads the exact versions npm installed from package-lock.json, lockfile
- * versions 1 to 3, including packages nested under other packages. A missing
+ * Reads the exact versions npm installed from package-lock.json (or
+ * npm-shrinkwrap.json, the same format), lockfile versions 1 to 3, including packages nested under other packages. A missing
  * file is normal: not every project has one.
  *
  * Git, GitHub, file and link installs have no registry release to compare
@@ -31,7 +31,7 @@ final class NpmLockReader implements PackageSource
 
     public function describe(): string
     {
-        return 'package-lock.json at '.$this->path;
+        return (basename($this->path) === 'npm-shrinkwrap.json' ? 'npm-shrinkwrap.json' : 'package-lock.json').' at '.$this->path;
     }
 
     public function isRequired(): bool
@@ -92,11 +92,11 @@ final class NpmLockReader implements PackageSource
             // A link to a workspace or a folder: kept, so the Scanner lists it as unchecked.
             if (($entry['link'] ?? false) === true) {
                 $name = $fromPath;
-                $version = 'link:'.($resolved !== '' ? self::spec($resolved) : $path);
+                $version = 'link:'.($resolved !== '' ? self::origin($resolved) : $path);
             } elseif ($resolved !== '' && preg_match('#^https?://#i', $resolved) !== 1) {
                 // A git, GitHub or file install: its "version" is whatever its package.json
                 // says, not a registry release, so it must not be matched as one.
-                $version = self::spec($resolved);
+                $version = self::origin($resolved);
             }
 
             if ($fromPath === null || $name === null || ! is_string($version) || $version === '') {
@@ -133,7 +133,7 @@ final class NpmLockReader implements PackageSource
                 }
 
                 if (str_contains($version, ':')) {
-                    $version = self::spec($version);
+                    $version = self::origin($version);
                 }
 
                 // Anything else with a colon is a git, file or URL install: kept, so the
@@ -152,8 +152,10 @@ final class NpmLockReader implements PackageSource
     /**
      * Where a git, file or link install comes from, as shown in the report:
      * credentials in a URL ("git+https://user:token@host/...") are left out.
+     *
+     * @internal
      */
-    private static function spec(string $resolved): string
+    public static function origin(string $resolved): string
     {
         return (string) preg_replace('#^([a-z][a-z0-9+.-]*://)[^/@\s]*@#i', '$1', $resolved);
     }

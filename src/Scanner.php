@@ -12,7 +12,7 @@ use Ruvelo\SecurityAdvisories\Exceptions\PackagesUnreadable;
 use Ruvelo\SecurityAdvisories\Exceptions\SourceUnavailable;
 use Ruvelo\SecurityAdvisories\Http\JsonClient;
 use Ruvelo\SecurityAdvisories\Packages\ComposerLockReader;
-use Ruvelo\SecurityAdvisories\Packages\NpmLockReader;
+use Ruvelo\SecurityAdvisories\Packages\NpmLockfiles;
 use Ruvelo\SecurityAdvisories\Packages\PackageSource;
 use Ruvelo\SecurityAdvisories\Sources\AdvisorySource;
 use Ruvelo\SecurityAdvisories\Sources\EmitsNotes;
@@ -54,8 +54,9 @@ final class Scanner
     }
 
     /**
-     * The usual setup for a project directory: composer.lock and
-     * package-lock.json (if there is one), checked through Valtry's signed
+     * The usual setup for a project directory: composer.lock and the
+     * JavaScript lockfile, if there is one (npm-shrinkwrap.json,
+     * package-lock.json or bun.lock; see NpmLockfiles), checked through Valtry's signed
      * Advisory API (names only), with Packagist, OSV and CISA KEV directly
      * whenever Valtry can't answer. Pass a client and a cache to use the
      * platform's own.
@@ -92,7 +93,7 @@ final class Scanner
         }
         if ($wanted(Ecosystem::Npm)) {
             $public[] = new OsvSource($http, $responses);
-            $readers[] = new NpmLockReader($directory.'/package-lock.json', $includeDev);
+            $readers[] = NpmLockfiles::in($directory, $includeDev);
         }
 
         $built = match (true) {
@@ -129,14 +130,14 @@ final class Scanner
     public function scan(bool $fresh = false): Report
     {
         $problems = [];
-        $lists = $this->read($problems);
+        $notes = [];
+        $lists = $this->read($problems, $notes);
 
         $counts = [];
         $checked = [];
         $matches = [];
         $origins = [];
         $unchecked = [];
-        $notes = [];
 
         foreach ($lists as $ecosystem => $packages) {
             $ecosystem = Ecosystem::from($ecosystem);
@@ -231,9 +232,10 @@ final class Scanner
 
     /**
      * @param list<string> $problems
+     * @param list<Note> $notes
      * @return array<string, list<InstalledPackage>> Package lists by ecosystem value; ecosystems that couldn't be read are left out
      */
-    private function read(array &$problems): array
+    private function read(array &$problems, array &$notes): array
     {
         $lists = [];
 
@@ -244,6 +246,11 @@ final class Scanner
                 $problems[] = $e->getMessage()." {$this->capitalised($source->ecosystem())} packages weren't checked.";
 
                 continue;
+            } finally {
+                // A package list can say more too: a lockfile it found but doesn't read, a drift.
+                if ($source instanceof EmitsNotes) {
+                    array_push($notes, ...$source->notes());
+                }
             }
 
             if ($packages === null) {
@@ -280,8 +287,8 @@ final class Scanner
             return "Installed from a branch ({$package->version}), not a release: advisories name releases, so it wasn't checked. Check its commits for security fixes by hand.";
         }
 
-        if (str_starts_with($package->version, 'link:')) {
-            return 'A link to '.substr($package->version, 5).' (a workspace or a local folder), not a registry release, so it wasn\'t checked. Check its own dependencies by hand.';
+        if (preg_match('/^(?:link|workspace):(.*)$/', $package->version, $local) === 1) {
+            return 'A link to '.$local[1].' (a workspace or a local folder), not a registry release, so it wasn\'t checked. Check its own dependencies by hand.';
         }
 
         return "Installed from {$package->version}, not a registry release, so its version couldn't be compared with advisories. Check it by hand.";
