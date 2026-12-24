@@ -31,6 +31,10 @@ All notable changes to this project are documented here. The format follows
 - `Note::noRange()` and `PackagistAdvisorySource::aliases()`.
 - `Packages\NpmLockfiles::in($dir)`, the choice `Scanner::forProject()` makes, for adapters that build their own Scanner. A `PackageSource` can implement `Sources\EmitsNotes` too.
 
+### Changed
+
+- The README no longer says the Valtry and public paths always give the same findings: they read the same data and normally agree, but can differ for a while after an advisory changes, and in how an npm fix is worked out.
+
 ## [1.2.0] - 2026-12-23
 
 A hardening release: no advisory silently missed, and nothing from a feed, a redirect or a shared directory trusted further than it should be. Backwards compatible: adapters keep working unchanged, and new arguments are optional.
