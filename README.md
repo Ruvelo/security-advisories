@@ -102,7 +102,7 @@ Everything goes through the PSR-18 client you give it, and is cached with PSR-16
 - **`CurlClient` checks every redirect.** Never from https to http, never to another scheme, a POST only to the same host, and Authorization and Cookie headers are dropped when the host changes. It stops reading past its `maxBytes`, counted after decompression.
 - **Feed text is cleaned, not escaped.** Titles lose control characters (terminal escapes, line breaks, bidirectional overrides) and are capped at 500 characters; links that aren't http(s) are dropped. A title is still text from a feed: escape it for HTML as you would any input.
 - **`FileCache` only trusts its own files.** On POSIX systems it won't use a world-writable directory at all, and ignores files another user wrote, so nobody else on the machine can plant an answer. Either way it just misses. With your own PSR-16 cache, whoever can write to it can change what a scan sees: keep it private to the app.
-- **Nothing is silently skipped.** A version that can't be compared (a `dev-main` branch, a git or file install) is listed in `$report->unchecked`; an advisory whose affected versions can't be read becomes a `Note`. Neither is ever counted as "not affected".
+- **Nothing is silently skipped.** A version that can't be compared (a `dev-main` branch, a git or file install) is listed in `$report->unchecked`; an advisory whose affected versions are missing or can't be read becomes a `Note`. Neither is ever counted as "not affected".
 
 ## Extension points
 

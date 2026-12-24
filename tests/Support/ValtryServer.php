@@ -6,6 +6,7 @@ namespace Ruvelo\SecurityAdvisories\Tests\Support;
 
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Ruvelo\SecurityAdvisories\Sources\PackagistAdvisorySource;
 
 /**
  * Valtry's Advisory API, faked from the same recorded feeds the public
@@ -120,7 +121,7 @@ final class ValtryServer
                 [$exploited, $entry] = $kevFor($a['cve'] ?? null);
                 $data['composer:'.strtolower($name)][] = [
                     'id' => $a['advisoryId'], 'source' => 'packagist', 'title' => $a['title'], 'link' => $a['link'],
-                    'cve' => $a['cve'] ?? null, 'aliases' => [], 'severity' => $a['severity'] ?? null,
+                    'cve' => $a['cve'] ?? null, 'aliases' => PackagistAdvisorySource::aliases($a, [$a['advisoryId']]), 'severity' => $a['severity'] ?? null,
                     'affected' => $a['affectedVersions'], 'fixed_in' => [], 'exploited' => $exploited, 'kev' => $entry,
                     'published_at' => str_replace(' ', 'T', (string) $a['reportedAt']).'Z', 'updated_at' => null, 'attribution' => null,
                 ];

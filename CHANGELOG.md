@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Advisories without affected versions were dropped without a word.** A Packagist advisory with no `affectedVersions`, or a Valtry one with an empty `affected`, now becomes a note ("lists no affected versions, check by hand") for each installed package it names.
+- **The same CVE-less vulnerability from two sources was two findings.** Packagist's GitHub ids (`remoteId`, `sources[].remoteId`), Valtry's `aliases` and OSV's `aliases` now reach `Advisory::$aliases`, so an advisory known only by its GHSA id is recognised across sources and merged.
 - **Projects on Yarn, pnpm or Bun looked checked.** With a `yarn.lock`, `pnpm-lock.yaml` or `bun.lockb` and no `package-lock.json`, the report said nothing about npm. It now has a note saying npm packages weren't checked, and how to check them. A note, not a problem: a check that passed still passes.
 - **Git, GitHub, file and link installs in lockfile v2 and v3 were matched as registry releases.** 1.2.0 said they were listed as unchecked, but only lockfile v1 did that: a `git+ssh://` fork whose package.json says `4.17.15` was matched as lodash 4.17.15, and `link: true` entries were dropped. Any entry whose `resolved` isn't an http(s) tarball, and every link, is now in `Report::$unchecked` with where it comes from (credentials in a URL are left out).
 - **Pre-releases of a fixed Composer release were "not affected".** Composer reads a bare `<1.2.3` as "below 1.2.3's dev releases", so `1.2.3-beta1` against `<1.2.3`, or `2.0.0-RC1` against `>=2.0.0-beta1,<2.0.0`, didn't match. A bare upper bound now covers the fix's pre-releases (`<1.2.3-stable`); bounds that name a stability or a patch (`<1.2.3-dev`, `<1.2.3-beta1`, `<2.4.4-p9`) are read as written. This is stricter than `composer audit`.
@@ -18,6 +20,7 @@ All notable changes to this project are documented here. The format follows
 
 - `npm-shrinkwrap.json`, read over `package-lock.json` when both exist, as npm does.
 - Bun's text lockfile, `bun.lock` (`Packages\BunLockReader`), when there is no npm lockfile. It doesn't mark dev dependencies, so every package counts as a production one; a `bun.lock` that can't be read is a note.
+- `Note::noRange()` and `PackagistAdvisorySource::aliases()`.
 - `Packages\NpmLockfiles::in($dir)`, the choice `Scanner::forProject()` makes, for adapters that build their own Scanner. A `PackageSource` can implement `Sources\EmitsNotes` too.
 
 ## [1.2.0] - 2026-12-23

@@ -34,6 +34,20 @@ final readonly class Note
     }
 
     /**
+     * "An advisory names this package but gives no affected versions": it
+     * can't be matched, and staying silent would look like "not affected".
+     */
+    public static function noRange(InstalledPackage $package, Advisory $advisory): self
+    {
+        return new self(
+            Text::line("{$advisory->id} names {$package->name}, but lists no affected versions, so whether {$package->version} is affected couldn't be told. Check by hand."),
+            $package->ecosystem,
+            $package->name,
+            $advisory->link,
+        );
+    }
+
+    /**
      * @return array{message: string, ecosystem: string|null, package: string|null, link: string|null}
      */
     public function toArray(): array
