@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Fixed
 
 - **An alert could be resolved because its package couldn't be checked.** When a package moved to a branch or a git install (now in `unchecked`), or an advisory for it could only be noted ("check by hand"), the Reconciler counted its old findings as gone. A package the report couldn't vouch for no longer resolves anything.
@@ -114,7 +116,8 @@ First release: the logic of [Laravel Security Alerts](https://github.com/Ruvelo/
 - `Reconciler`: given the finding keys an adapter already knows, returns what is new, what became exploited and what is resolved, storing nothing. An incomplete report never resolves anything, and exploited never goes back to not exploited.
 - Exceptions extending `SecurityAdvisoriesException`: `SourceUnavailable`, `PackagesUnreadable`, `InvalidThreshold`.
 
-[Unreleased]: https://github.com/Ruvelo/security-advisories/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Ruvelo/security-advisories/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Ruvelo/security-advisories/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.0.0
