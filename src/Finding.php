@@ -152,17 +152,32 @@ final readonly class Finding implements JsonSerializable
     }
 
     /**
-     * Sorts findings worst first: exploited in the wild, then by severity,
-     * then the most recently exploited, then by package name.
+     * A malicious package (an OSV "MAL-" record, by id or alias): installing
+     * it is the attack, so the fix is to remove it, not to update it.
      */
-    public static function compare(self $a, self $b): int
+    public function isMalicious(): bool
     {
-        return [$b->isExploited(), $b->severity->rank(), $b->exploited?->dateAdded->getTimestamp() ?? 0, $a->package, $a->advisoryId]
-            <=> [$a->isExploited(), $a->severity->rank(), $a->exploited?->dateAdded->getTimestamp() ?? 0, $b->package, $b->advisoryId];
+        foreach ([$this->advisoryId, ...$this->aliases] as $id) {
+            if (str_starts_with(strtoupper($id), 'MAL-')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
-     * @return array{v: int, key: string, ecosystem: string, package: string, installed: string, dev: bool, advisory_id: string, title: string, severity: string, link: string|null, cve: string|null, fixed_in: string|null, affected_versions: string|null, reported_at: string|null, exploited: bool, kev: array{cve: string, name: string, date_added: string, due_date: string|null, ransomware: bool}|null, aliases: list<string>, links: list<string>, meta: array<string, scalar>}
+     * Sorts findings worst first: exploited in the wild or malicious, then
+     * by severity, then the most recently exploited, then by package name.
+     */
+    public static function compare(self $a, self $b): int
+    {
+        return [$b->isExploited() || $b->isMalicious(), $b->severity->rank(), $b->exploited?->dateAdded->getTimestamp() ?? 0, $a->package, $a->advisoryId]
+            <=> [$a->isExploited() || $a->isMalicious(), $a->severity->rank(), $a->exploited?->dateAdded->getTimestamp() ?? 0, $b->package, $b->advisoryId];
+    }
+
+    /**
+     * @return array{v: int, key: string, ecosystem: string, package: string, installed: string, dev: bool, advisory_id: string, title: string, severity: string, link: string|null, cve: string|null, fixed_in: string|null, affected_versions: string|null, reported_at: string|null, exploited: bool, malicious: bool, kev: array{cve: string, name: string, date_added: string, due_date: string|null, ransomware: bool}|null, aliases: list<string>, links: list<string>, meta: array<string, scalar>}
      */
     public function toArray(): array
     {
@@ -182,6 +197,7 @@ final readonly class Finding implements JsonSerializable
             'affected_versions' => $this->affectedVersions,
             'reported_at' => $this->reportedAt,
             'exploited' => $this->isExploited(),
+            'malicious' => $this->isMalicious(),
             'kev' => $this->exploited?->toArray(),
             'aliases' => $this->aliases,
             'links' => $this->links,

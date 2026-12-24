@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows
 - **What actually runs.** `Scanner::forProject()` reads `vendor/composer/installed.json` when there is one (Composer 2 and Composer 1 formats, `config.vendor-dir` honoured). A package whose installed version differs from `composer.lock` is checked at the installed version, with a note about the drift; a locked package missing from `vendor/` is checked at its locked version, with a note. `ComposerLockReader` takes the path to `installed.json` as a third argument.
 - `includeDev: null` (on `Scanner::forProject()` and `ComposerLockReader`): dev packages only when they are installed, for servers that run `composer install` without `--no-dev`. With no `installed.json` to tell, every dev package is checked. `true` (the default) and `false` mean what they did.
 - `Scanner::vendorDir()`.
+- **Malicious packages.** `Finding::isMalicious()` (an OSV `MAL-` record, by id or alias), `Report::malicious()`, `malicious` in `Finding::toArray()` and a `malicious` count in `Report::counts()`. They rank with exploited findings, and every `Threshold`, `exploited` included, counts them: the fix is to remove the package.
 - `npm-shrinkwrap.json`, read over `package-lock.json` when both exist, as npm does.
 - Bun's text lockfile, `bun.lock` (`Packages\BunLockReader`), when there is no npm lockfile. It doesn't mark dev dependencies, so every package counts as a production one; a `bun.lock` that can't be read is a note.
 - `Note::noRange()` and `PackagistAdvisorySource::aliases()`.

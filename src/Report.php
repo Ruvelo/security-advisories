@@ -86,7 +86,7 @@ final readonly class Report implements JsonSerializable
     }
 
     /**
-     * The worst finding: exploited first, then the highest severity.
+     * The worst finding: exploited or malicious first, then the highest severity.
      */
     public function worst(): ?Finding
     {
@@ -99,6 +99,14 @@ final readonly class Report implements JsonSerializable
     public function exploited(): array
     {
         return array_values(array_filter($this->findings, fn (Finding $finding): bool => $finding->isExploited()));
+    }
+
+    /**
+     * @return list<Finding> Malicious packages (see Finding::isMalicious())
+     */
+    public function malicious(): array
+    {
+        return array_values(array_filter($this->findings, fn (Finding $finding): bool => $finding->isMalicious()));
     }
 
     /**
@@ -124,20 +132,25 @@ final readonly class Report implements JsonSerializable
     }
 
     /**
-     * Counts for a one-line summary: exploited first, then each severity
-     * among the rest. Zero counts are left out.
+     * Counts for a one-line summary: malicious packages and exploited
+     * findings first, then each severity among the rest. Zero counts are
+     * left out.
      *
      * @return array<string, int>
      */
     public function counts(): array
     {
-        $counts = ['exploited' => 0];
+        $counts = ['malicious' => 0, 'exploited' => 0];
         foreach (Severity::cases() as $severity) {
             $counts[$severity->value] = 0;
         }
 
         foreach ($this->findings as $finding) {
-            $counts[$finding->isExploited() ? 'exploited' : $finding->severity->value]++;
+            $counts[match (true) {
+                $finding->isMalicious() => 'malicious',
+                $finding->isExploited() => 'exploited',
+                default => $finding->severity->value,
+            }]++;
         }
 
         return array_filter($counts);

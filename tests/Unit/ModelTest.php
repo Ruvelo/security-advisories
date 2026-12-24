@@ -6,12 +6,15 @@ namespace Ruvelo\SecurityAdvisories\Tests\Unit;
 
 use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
+use Ruvelo\SecurityAdvisories\AdvisoryMatch;
 use Ruvelo\SecurityAdvisories\Ecosystem;
 use Ruvelo\SecurityAdvisories\Exceptions\InvalidThreshold;
 use Ruvelo\SecurityAdvisories\Finding;
+use Ruvelo\SecurityAdvisories\InstalledPackage;
 use Ruvelo\SecurityAdvisories\KevEntry;
 use Ruvelo\SecurityAdvisories\Report;
 use Ruvelo\SecurityAdvisories\Severity;
+use Ruvelo\SecurityAdvisories\Sources\OsvSource;
 use Ruvelo\SecurityAdvisories\Threshold;
 
 class ModelTest extends TestCase
@@ -158,5 +161,28 @@ class ModelTest extends TestCase
         $this->assertSame('valtry', (new Report([], sources: ['composer' => 'valtry', 'npm' => 'valtry']))->source);
         $this->assertSame('mixed', (new Report([], sources: ['composer' => 'valtry', 'npm' => 'public']))->source);
         $this->assertSame(['composer' => 'valtry'], (new Report([], sources: ['composer' => 'valtry']))->toArray()['sources']);
+    }
+
+    public function testMaliciousPackagesRankWithExploitedOnesAndAlwaysFail(): void
+    {
+        $osv = OsvSource::advisory(['id' => 'MAL-2025-1234', 'summary' => 'Malicious code in left-pad-ng (npm)', 'aliases' => []], new InstalledPackage(Ecosystem::Npm, 'left-pad-ng', '1.0.0'));
+        $malicious = Finding::from(new AdvisoryMatch(new InstalledPackage(Ecosystem::Npm, 'left-pad-ng', '1.0.0'), $osv));
+        $byAlias = new Finding(Ecosystem::Npm, 'evil', '2.0.0', 'GHSA-aaaa-bbbb-cccc', 'Embedded malware', Severity::Medium, aliases: ['MAL-2025-9999']);
+        $critical = self::finding('z/critical', Severity::Critical);
+        $exploited = self::finding('y/exploited', Severity::Low, self::kev());
+
+        $this->assertTrue($malicious->isMalicious());
+        $this->assertTrue($byAlias->isMalicious());
+        $this->assertFalse($critical->isMalicious());
+
+        $report = new Report([$critical, $malicious, self::finding('x/low', Severity::Low), $byAlias, $exploited]);
+
+        $this->assertSame(['left-pad-ng', 'evil', 'y/exploited', 'z/critical', 'x/low'], array_map(fn (Finding $f): string => $f->package, $report->findings));
+        $this->assertSame(['malicious' => 2, 'exploited' => 1, 'critical' => 1, 'low' => 1], $report->counts());
+        $this->assertCount(2, $report->malicious());
+        $this->assertTrue(Threshold::Exploited->isMetBy($byAlias), 'installing it is the attack');
+        $this->assertFalse(Threshold::Exploited->isMetBy($critical));
+        $this->assertTrue($malicious->toArray()['malicious']);
+        $this->assertTrue(Finding::fromArray($byAlias->toArray())?->isMalicious());
     }
 }
