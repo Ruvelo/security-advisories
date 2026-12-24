@@ -48,6 +48,33 @@ exit($report->failsOn(Threshold::High) ? 1 : 0);
 
 `Scanner::forProject()` takes a `JsonClient` if you want to pass your own PSR-18 client and factories (`new JsonClient($client, $requestFactory, $streamFactory)`); without one, `php-http/discovery` finds them.
 
+## From the command line
+
+Any PHP project, any framework or none:
+
+```
+vendor/bin/security-advisories                    # the current directory, as a table
+vendor/bin/security-advisories /srv/app --format=json
+```
+
+| Option | |
+|---|---|
+| `--format=table` | `table` (the default), `json` (the report's `toArray()`), `sarif` (SARIF 2.1.0, for code scanning) or `github` (GitHub Actions annotations on the lockfile, and a Markdown summary appended to `$GITHUB_STEP_SUMMARY`) |
+| `--fail-on=any` | Exit with 1 from this level: `exploited`, `critical`, `high`, `medium` or `any` (the default). Exploited findings and malicious packages count at every level |
+| `--no-dev` | Leave dev packages out. By default Composer's are checked when they are installed (`vendor/composer/installed.json`), and all of them when there is no `vendor/` |
+| `--source=public` | Never contact Valtry (see [Data sources](#data-sources)) |
+| `--no-ignore` | Also report what `composer.json`'s `config.audit.ignore` lists (by default those are listed as ignored, with the reason) |
+
+Exit codes: `0` nothing found, `1` vulnerable, `2` the check was incomplete (a lockfile or a feed couldn't be read), `3` a usage or internal error.
+
+In GitHub Actions, after `composer install`:
+
+```yaml
+- run: vendor/bin/security-advisories --format=github --fail-on=high
+```
+
+or, for the Security tab, `--format=sarif > advisories.sarif` and `github/codeql-action/upload-sarif`.
+
 ## What it gives you
 
 | Class | What it is |
