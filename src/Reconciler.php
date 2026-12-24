@@ -20,6 +20,10 @@ namespace Ruvelo\SecurityAdvisories;
  * next() keeps the key a finding was first stored under, so the stored
  * identity never churns when the winning id does.
  *
+ * A finding the report lists as ignored (Report::$ignored) is neither new
+ * nor resolved; next() forgets it, so that it is news again when the ignore
+ * ends.
+ *
  * To say more than a key when something is resolved, keep lastSeen() beside
  * the known set and pass it to reconcile(): Changes::$resolvedFindings then
  * holds what each resolved finding was.
@@ -102,6 +106,14 @@ final class Reconciler
             // Several old entries for one vulnerability collapse into the first.
             foreach (array_slice($matched, 1) as $duplicate) {
                 unset($next[$duplicate]);
+            }
+        }
+
+        // An ignored finding is forgotten, not resolved: when the ignore
+        // ends, it is news again.
+        foreach ($report->ignored as $item) {
+            foreach ($this->matches($index, $item->finding) as $key) {
+                unset($next[$key]);
             }
         }
 
@@ -246,7 +258,7 @@ final class Reconciler
 
         $index = $this->index($known, $lastSeen);
         $present = [];
-        foreach ($report->findings as $finding) {
+        foreach ([...$report->findings, ...array_map(fn (IgnoredFinding $item): Finding => $item->finding, $report->ignored)] as $finding) {
             foreach ($this->matches($index, $finding) as $key) {
                 $present[$key] = true;
             }
