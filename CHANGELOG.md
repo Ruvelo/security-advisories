@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - **Pre-releases of a fixed Composer release were "not affected".** Composer reads a bare `<1.2.3` as "below 1.2.3's dev releases", so `1.2.3-beta1` against `<1.2.3`, or `2.0.0-RC1` against `>=2.0.0-beta1,<2.0.0`, didn't match. A bare upper bound now covers the fix's pre-releases (`<1.2.3-stable`); bounds that name a stability or a patch (`<1.2.3-dev`, `<1.2.3-beta1`, `<2.4.4-p9`) are read as written. This is stricter than `composer audit`.
+- **npm ranges with partial versions were read as full ones.** `<=1.2` stopped at 1.2.0 and `>1` started after 1.0.0. They are now read as node-semver reads them (`<=1.2` is every 1.2.x, `>1` starts at 2.0.0, `1.0 - 1.6` ends after 1.6.x, `1.x` and `*` too), and the fix is worked out from them (`1.3.0` for `<=1.2`).
+- **No fix for npm pre-releases on the public path.** OSV's ranges were compared with Composer's parser, which can't read `15.0.0-canary.5`; they are now compared in SemVer order (`Versions::fixedInOsv()` takes an `Ecosystem`, npm by default). A range that only names its `last_affected` release now gives `>X`, as on Composer.
 
 ## [1.2.0] - 2026-12-23
 
