@@ -7,9 +7,12 @@ namespace Ruvelo\SecurityAdvisories\Tests\Unit;
 use PHPUnit\Framework\TestCase;
 use Ruvelo\SecurityAdvisories\Ecosystem;
 use Ruvelo\SecurityAdvisories\Finding;
+use Ruvelo\SecurityAdvisories\InstalledPackage;
+use Ruvelo\SecurityAdvisories\Note;
 use Ruvelo\SecurityAdvisories\Reconciler;
 use Ruvelo\SecurityAdvisories\Report;
 use Ruvelo\SecurityAdvisories\Severity;
+use Ruvelo\SecurityAdvisories\UncheckedPackage;
 
 class ReconcilerTest extends TestCase
 {
@@ -105,6 +108,26 @@ class ReconcilerTest extends TestCase
         $changes = (new Reconciler())->reconcile($known, $this->report([], checked: [Ecosystem::Npm]));
 
         $this->assertSame([$this->key('vite', 'GHSA-1', Ecosystem::Npm)], $changes->resolved);
+    }
+
+    public function testAPackageTheReportCouldNotVouchForIsNotResolved(): void
+    {
+        $known = [$this->key('a/a') => false, $this->key('b/b') => false, $this->key('c/c') => false, $this->key('lib', 'GHSA-1', Ecosystem::Npm) => false];
+        $report = new Report(
+            [],
+            checked: [Ecosystem::Composer, Ecosystem::Npm],
+            // a/a now comes from a branch, b/b has an advisory nobody could read, lib is a git install.
+            unchecked: [
+                new UncheckedPackage(new InstalledPackage(Ecosystem::Composer, 'a/a', 'dev-main'), 'A branch.'),
+                new UncheckedPackage(new InstalledPackage(Ecosystem::Npm, 'lib', 'github:acme/lib#1a2b3c'), 'A git install.'),
+            ],
+            notes: [new Note('ADV-9 names b/b, but lists no affected versions.', Ecosystem::Composer, 'b/b'), new Note('Something about npm.', Ecosystem::Npm)],
+        );
+
+        $changes = (new Reconciler())->reconcile($known, $report);
+
+        $this->assertSame([$this->key('c/c')], $changes->resolved);
+        $this->assertArrayHasKey($this->key('a/a'), (new Reconciler())->next($known, $report));
     }
 
     public function testAFixedFindingThatComesBackIsNewAgain(): void

@@ -55,7 +55,7 @@ exit($report->failsOn(Threshold::High) ? 1 : 0);
 | `Scanner` | `scan(bool $fresh = false): Report`. Never throws for a missing file or a failing feed. |
 | `Report` | Immutable. `findings` (worst first), `counts()`, `worst()`, `exploited()`, `failing($t)`, `failsOn($t)`, `isClean()`, `isComplete()`, `problems`, `unchecked` (packages no source covers: an inventory, not a problem), `notes` (non-fatal remarks), `toArray()` / `Report::fromArray()`, `source` (`valtry`, `public` or `mixed`) and `sources` per ecosystem, `toArray()` / JSON. |
 | `Finding` | Immutable. Package, installed version, advisory id, title, link, CVE, `Severity` (including `NotRated`), `fixedIn`, `exploited` (a `KevEntry` with dates added and due, and ransomware use), `isMalicious()` (an OSV `MAL-` record: remove the package), `isDev`, and a stable `key()`, `aliases`, `links`, the installed package's `metadata`, and `toArray()` / `Finding::fromArray()` in a versioned shape (`v`). |
-| `Reconciler` | `reconcile($known, $report, $lastSeen = []): Changes`, `next($known, $report, $unacknowledged = [])` and `lastSeen()`. Stores nothing. An incomplete report never resolves anything; unacknowledged keys stay news until delivered. |
+| `Reconciler` | `reconcile($known, $report, $lastSeen = []): Changes`, `next($known, $report, $unacknowledged = [])` and `lastSeen()`. Stores nothing. An incomplete report never resolves anything, nor does a package listed as unchecked or named in a note; unacknowledged keys stay news until delivered. |
 | `Versions` | `affects()` and `fixedIn()` on `composer/semver`. Follows patch lines and minor-split ranges; says `>2.10.1` when an advisory only names the last affected release. |
 
 ## Data sources

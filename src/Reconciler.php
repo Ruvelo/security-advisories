@@ -230,7 +230,9 @@ final class Reconciler
      * Only a complete report can say something is gone, and only for the
      * ecosystems it checked: a failed feed or a missing lockfile never
      * resolves anything. An entry matched by any current finding's key or
-     * alt key is not gone.
+     * alt key is not gone, and neither is one whose package the report
+     * couldn't vouch for: listed as unchecked (now a git install, say), or
+     * named in a note ("check by hand").
      *
      * @param array<string, bool> $known
      * @param array<string, Finding|array<mixed>> $lastSeen
@@ -250,6 +252,16 @@ final class Reconciler
             }
         }
 
+        $unsure = [];
+        foreach ($report->unchecked as $item) {
+            $unsure[$item->package->ecosystem->value.':'.strtolower($item->package->name)] = true;
+        }
+        foreach ($report->notes as $note) {
+            if ($note->ecosystem !== null && $note->package !== null) {
+                $unsure[$note->ecosystem->value.':'.strtolower($note->package)] = true;
+            }
+        }
+
         $resolved = [];
 
         foreach (array_keys($known) as $key) {
@@ -257,9 +269,10 @@ final class Reconciler
                 continue;
             }
 
-            $ecosystem = Ecosystem::tryFrom(explode(':', $key, 2)[0]);
+            [$ecosystemValue, $package] = array_pad(explode(':', $key, 3), 2, '');
+            $ecosystem = Ecosystem::tryFrom($ecosystemValue);
 
-            if ($ecosystem !== null && $report->isCheckedFor($ecosystem)) {
+            if ($ecosystem !== null && $report->isCheckedFor($ecosystem) && ! isset($unsure[$ecosystemValue.':'.strtolower($package)])) {
                 $resolved[] = $key;
             }
         }

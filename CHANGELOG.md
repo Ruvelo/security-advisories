@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An alert could be resolved because its package couldn't be checked.** When a package moved to a branch or a git install (now in `unchecked`), or an advisory for it could only be noted ("check by hand"), the Reconciler counted its old findings as gone. A package the report couldn't vouch for no longer resolves anything.
 - **Advisories without affected versions were dropped without a word.** A Packagist advisory with no `affectedVersions`, or a Valtry one with an empty `affected`, now becomes a note ("lists no affected versions, check by hand") for each installed package it names.
 - **The same CVE-less vulnerability from two sources was two findings.** Packagist's GitHub ids (`remoteId`, `sources[].remoteId`), Valtry's `aliases` and OSV's `aliases` now reach `Advisory::$aliases`, so an advisory known only by its GHSA id is recognised across sources and merged.
 - **Projects on Yarn, pnpm or Bun looked checked.** With a `yarn.lock`, `pnpm-lock.yaml` or `bun.lockb` and no `package-lock.json`, the report said nothing about npm. It now has a note saying npm packages weren't checked, and how to check them. A note, not a problem: a check that passed still passes.
