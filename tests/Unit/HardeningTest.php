@@ -66,8 +66,9 @@ class HardeningTest extends TestCase
 
     public function testComposerKeepsComposerSemantics(): void
     {
-        // As `composer audit` reads it: "<2.0.0" stops before 2.0.0's pre-releases.
-        $this->assertFalse(Versions::check('2.0.0-RC1', '<2.0.0'));
+        // Composer's order, except that "<2.0.0" also covers 2.0.0's pre-releases (see VersionsTest).
+        $this->assertTrue(Versions::check('2.0.0-RC1', '<2.0.0'));
+        $this->assertFalse(Versions::check('2.0.0-p1', '<2.0.0'));
         $this->assertNull(Versions::check('dev-main', '<2.0'));
         $this->assertNull(Versions::check('1.0.0', '<<<'));
     }

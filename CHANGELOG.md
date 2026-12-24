@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Pre-releases of a fixed Composer release were "not affected".** Composer reads a bare `<1.2.3` as "below 1.2.3's dev releases", so `1.2.3-beta1` against `<1.2.3`, or `2.0.0-RC1` against `>=2.0.0-beta1,<2.0.0`, didn't match. A bare upper bound now covers the fix's pre-releases (`<1.2.3-stable`); bounds that name a stability or a patch (`<1.2.3-dev`, `<1.2.3-beta1`, `<2.4.4-p9`) are read as written. This is stricter than `composer audit`.
+
 ## [1.2.0] - 2026-12-23
 
 A hardening release: no advisory silently missed, and nothing from a feed, a redirect or a shared directory trusted further than it should be. Backwards compatible: adapters keep working unchanged, and new arguments are optional.
@@ -84,6 +90,7 @@ First release: the logic of [Laravel Security Alerts](https://github.com/Ruvelo/
 - `Reconciler`: given the finding keys an adapter already knows, returns what is new, what became exploited and what is resolved, storing nothing. An incomplete report never resolves anything, and exploited never goes back to not exploited.
 - Exceptions extending `SecurityAdvisoriesException`: `SourceUnavailable`, `PackagesUnreadable`, `InvalidThreshold`.
 
+[Unreleased]: https://github.com/Ruvelo/security-advisories/compare/v1.2.0...HEAD
 [1.2.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.0.0

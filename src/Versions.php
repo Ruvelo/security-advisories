@@ -50,11 +50,24 @@ final class Versions
         }
 
         try {
-            return Semver::satisfies($version, $constraint);
+            return Semver::satisfies($version, self::composerUpperBounds($constraint));
         } catch (Throwable) {
             return null;
         }
     }
+
+    /**
+     * A bare upper bound ("<1.2.3") is read by Composer as "below 1.2.3's
+     * dev releases", which leaves 1.2.3-beta1 and 1.2.3-RC1 out. But an
+     * advisory fixed in 1.2.3 is in its pre-releases too, so the bound
+     * becomes "<1.2.3-stable". A bound that names a stability or a patch
+     * ("<1.2.3-dev", "<1.2.3-beta1", "<2.4.4-p9") is left as it is.
+     */
+    private static function composerUpperBounds(string $constraint): string
+    {
+        return (string) preg_replace('/(?<![<>=!~^])<(?!=)(\s*)(v?\d+(?:\.\d+){0,3})(?![\w.+@*-])/i', '<$1$2-stable', $constraint);
+    }
+
 
     /**
      * The release that fixes the installed version, read from the constraint.
