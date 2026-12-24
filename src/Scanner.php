@@ -54,13 +54,15 @@ final class Scanner
     }
 
     /**
-     * The usual setup for a project directory: composer.lock and the
+     * The usual setup for a project directory: composer.lock (and what
+     * vendor/composer/installed.json says is installed) and the
      * JavaScript lockfile, if there is one (npm-shrinkwrap.json,
      * package-lock.json or bun.lock; see NpmLockfiles), checked through Valtry's signed
      * Advisory API (names only), with Packagist, OSV and CISA KEV directly
      * whenever Valtry can't answer. Pass a client and a cache to use the
      * platform's own.
      *
+     * @param bool|null $includeDev Dev packages: true for all (the default), false for none, null for the Composer ones actually installed (vendor/composer/installed.json) and every npm one
      * @param string|null $source "valtry" (the default) or "public" to never contact Valtry; the RUVELO_ADVISORIES_SOURCE environment variable set to "public" wins over both
      * @param string $valtryUrl Where Valtry's Advisory API lives
      * @param list<Ecosystem>|null $ecosystems Which of Composer and npm to read and check; null (the default) means both. Ecosystem::Extension has nothing built in: supply it through the two lists below
@@ -71,7 +73,7 @@ final class Scanner
         string $directory,
         ?JsonClient $http = null,
         ?CacheInterface $cache = null,
-        bool $includeDev = true,
+        ?bool $includeDev = true,
         Ttls $ttls = new Ttls(),
         ?string $source = null,
         string $valtryUrl = ValtryAdvisorySource::URL,
@@ -89,11 +91,11 @@ final class Scanner
         $readers = [];
         if ($wanted(Ecosystem::Composer)) {
             $public[] = new PackagistAdvisorySource($http, $responses);
-            $readers[] = new ComposerLockReader($directory.'/composer.lock', $includeDev);
+            $readers[] = new ComposerLockReader($directory.'/composer.lock', $includeDev, self::vendorDir($directory).'/composer/installed.json');
         }
         if ($wanted(Ecosystem::Npm)) {
             $public[] = new OsvSource($http, $responses);
-            $readers[] = NpmLockfiles::in($directory, $includeDev);
+            $readers[] = NpmLockfiles::in($directory, $includeDev ?? true);
         }
 
         $built = match (true) {
@@ -107,6 +109,25 @@ final class Scanner
             [...$built, ...$extraSources],
             $exploits ?? new KevCatalogue($http, $responses),
         );
+    }
+
+    /**
+     * Where Composer installs a project's packages: vendor/, or the
+     * composer.json's "config.vendor-dir".
+     */
+    public static function vendorDir(string $directory): string
+    {
+        $directory = rtrim($directory, '/\\');
+        $composer = is_file($directory.'/composer.json') ? json_decode((string) @file_get_contents($directory.'/composer.json'), true) : null;
+        $vendor = is_array($composer) && is_array($composer['config'] ?? null) ? ($composer['config']['vendor-dir'] ?? null) : null;
+
+        if (! is_string($vendor) || trim($vendor) === '') {
+            return $directory.'/vendor';
+        }
+
+        $vendor = rtrim(trim($vendor), '/\\');
+
+        return preg_match('#^(/|[A-Za-z]:[/\\\\])#', $vendor) === 1 ? $vendor : $directory.'/'.$vendor;
     }
 
     /**
