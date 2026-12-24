@@ -4,6 +4,38 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.3.0] - 2026-12-24
+
+### Fixed
+
+- **An alert could be resolved because its package couldn't be checked.** When a package moved to a branch or a git install (now in `unchecked`), or an advisory for it could only be noted ("check by hand"), the Reconciler counted its old findings as gone. A package the report couldn't vouch for no longer resolves anything.
+- **Advisories without affected versions were dropped without a word.** A Packagist advisory with no `affectedVersions`, or a Valtry one with an empty `affected`, now becomes a note ("lists no affected versions, check by hand") for each installed package it names.
+- **The same CVE-less vulnerability from two sources was two findings.** Packagist's GitHub ids (`remoteId`, `sources[].remoteId`), Valtry's `aliases` and OSV's `aliases` now reach `Advisory::$aliases`, so an advisory known only by its GHSA id is recognised across sources and merged.
+- **Projects on Yarn, pnpm or Bun looked checked.** With a `yarn.lock`, `pnpm-lock.yaml` or `bun.lockb` and no `package-lock.json`, the report said nothing about npm. It now has a note saying npm packages weren't checked, and how to check them. A note, not a problem: a check that passed still passes.
+- **Git, GitHub, file and link installs in lockfile v2 and v3 were matched as registry releases.** 1.2.0 said they were listed as unchecked, but only lockfile v1 did that: a `git+ssh://` fork whose package.json says `4.17.15` was matched as lodash 4.17.15, and `link: true` entries were dropped. Any entry whose `resolved` isn't an http(s) tarball, and every link, is now in `Report::$unchecked` with where it comes from (credentials in a URL are left out).
+- **Pre-releases of a fixed Composer release were "not affected".** Composer reads a bare `<1.2.3` as "below 1.2.3's dev releases", so `1.2.3-beta1` against `<1.2.3`, or `2.0.0-RC1` against `>=2.0.0-beta1,<2.0.0`, didn't match. A bare upper bound now covers the fix's pre-releases (`<1.2.3-stable`); bounds that name a stability or a patch (`<1.2.3-dev`, `<1.2.3-beta1`, `<2.4.4-p9`) are read as written. This is stricter than `composer audit`.
+- **npm ranges with partial versions were read as full ones.** `<=1.2` stopped at 1.2.0 and `>1` started after 1.0.0. They are now read as node-semver reads them (`<=1.2` is every 1.2.x, `>1` starts at 2.0.0, `1.0 - 1.6` ends after 1.6.x, `1.x` and `*` too), and the fix is worked out from them (`1.3.0` for `<=1.2`).
+- **No fix for npm pre-releases on the public path.** OSV's ranges were compared with Composer's parser, which can't read `15.0.0-canary.5`; they are now compared in SemVer order (`Versions::fixedInOsv()` takes an `Ecosystem`, npm by default). A range that only names its `last_affected` release now gives `>X`, as on Composer.
+
+### Added
+
+- **A command line for any PHP project:** `vendor/bin/security-advisories [path]`, with `--format=table|json|sarif|github`, `--fail-on`, `--no-dev`, `--source=public|valtry` and `--no-ignore`. SARIF is a minimal valid 2.1.0 document (one rule per advisory, results located at the lockfile line); `github` prints workflow-command annotations and appends a Markdown summary to `$GITHUB_STEP_SUMMARY`. Exit codes: 0 nothing found, 1 vulnerable, 2 incomplete, 3 a usage or internal error. Malicious packages say "Malicious package: remove it", and KEV findings past CISA's due date say "overdue since".
+- **What actually runs.** `Scanner::forProject()` reads `vendor/composer/installed.json` when there is one (Composer 2 and Composer 1 formats, `config.vendor-dir` honoured). A package whose installed version differs from `composer.lock` is checked at the installed version, with a note about the drift; a locked package missing from `vendor/` is checked at its locked version, with a note. `ComposerLockReader` takes the path to `installed.json` as a third argument.
+- `includeDev: null` (on `Scanner::forProject()` and `ComposerLockReader`): dev packages only when they are installed, for servers that run `composer install` without `--no-dev`. With no `installed.json` to tell, every dev package is checked. `true` (the default) and `false` mean what they did.
+- **Ignoring an advisory, with a reason and a date.** `IgnoreList::fromComposerJson()` reads `config.audit.ignore` as `composer audit` does (a list of ids, a map of id => reason, or Composer 2.9's objects); `IgnoreList::fromArray()` takes an adapter's own list with `until` dates. `$report->ignoring($list)` moves the findings an ignore covers (by advisory id, CVE or alias) to `Report::$ignored` (`IgnoredFinding`: the finding and its `Ignore`), so they are listed, not hidden. Once an ignore's date has passed, the finding is reported again with a note. The Reconciler neither reports nor resolves an ignored finding, and forgets it, so it is news again when the ignore ends. Nothing is ignored unless an adapter asks.
+- **Malicious packages.** `Finding::isMalicious()` (an OSV `MAL-` record, by id or alias), `Report::malicious()`, `malicious` in `Finding::toArray()` and a `malicious` count in `Report::counts()`. They rank with exploited findings, and every `Threshold`, `exploited` included, counts them: the fix is to remove the package.
+- `npm-shrinkwrap.json`, read over `package-lock.json` when both exist, as npm does.
+- Bun's text lockfile, `bun.lock` (`Packages\BunLockReader`), when there is no npm lockfile. It doesn't mark dev dependencies, so every package counts as a production one; a `bun.lock` that can't be read is a note.
+- `KevEntry::isOverdue()`: CISA's due date for patching has passed.
+- `Note::noRange()`, `PackagistAdvisorySource::aliases()` and `Scanner::vendorDir()`.
+- `Packages\NpmLockfiles::in($dir)`, the choice `Scanner::forProject()` makes, for adapters that build their own Scanner. A `PackageSource` can implement `Sources\EmitsNotes` too.
+
+### Changed
+
+- The README no longer says the Valtry and public paths always give the same findings: they read the same data and normally agree, but can differ for a while after an advisory changes, and in how an npm fix is worked out.
+
 ## [1.2.0] - 2026-12-23
 
 A hardening release: no advisory silently missed, and nothing from a feed, a redirect or a shared directory trusted further than it should be. Backwards compatible: adapters keep working unchanged, and new arguments are optional.
@@ -84,6 +116,8 @@ First release: the logic of [Laravel Security Alerts](https://github.com/Ruvelo/
 - `Reconciler`: given the finding keys an adapter already knows, returns what is new, what became exploited and what is resolved, storing nothing. An incomplete report never resolves anything, and exploited never goes back to not exploited.
 - Exceptions extending `SecurityAdvisoriesException`: `SourceUnavailable`, `PackagesUnreadable`, `InvalidThreshold`.
 
+[Unreleased]: https://github.com/Ruvelo/security-advisories/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Ruvelo/security-advisories/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Ruvelo/security-advisories/releases/tag/v1.0.0

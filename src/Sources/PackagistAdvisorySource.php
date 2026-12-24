@@ -39,6 +39,9 @@ final class PackagistAdvisorySource implements AdvisorySource, EmitsNotes
     /** @var list<Note> */
     private array $notes = [];
 
+    /** @var array<string, list<Advisory>> Advisories the last advisories() call had no affected versions for, by package */
+    private array $rangeless = [];
+
     public function notes(): array
     {
         return $this->notes;
@@ -57,6 +60,10 @@ final class PackagistAdvisorySource implements AdvisorySource, EmitsNotes
         $matches = [];
 
         foreach ($packages as $package) {
+            foreach ($this->rangeless[strtolower($package->name)] ?? [] as $advisory) {
+                $this->notes[] = Note::noRange($package, $advisory);
+            }
+
             foreach ($byName[strtolower($package->name)] ?? [] as $advisory) {
                 $constraint = (string) $advisory->affectedVersions;
 
@@ -85,6 +92,7 @@ final class PackagistAdvisorySource implements AdvisorySource, EmitsNotes
         sort($names);
 
         $found = [];
+        $this->rangeless = [];
 
         foreach (array_chunk($names, self::BATCH) as $batch) {
             $raw = $this->cache->remember('packagist.'.sha1(implode(',', $batch)), $this->cache->ttls->advisories, $fresh, fn (): array => $this->fetch($batch));
@@ -93,6 +101,9 @@ final class PackagistAdvisorySource implements AdvisorySource, EmitsNotes
                 foreach (is_array($list) ? $list : [] as $item) {
                     if (($advisory = self::advisory((string) $name, $item)) !== null) {
                         $found[$advisory->package][] = $advisory;
+                    } elseif (($advisory = self::build((string) $name, $item, false)) !== null) {
+                        // Named, but without affected versions: a note, never "not affected".
+                        $this->rangeless[$advisory->package][] = $advisory;
                     }
                 }
             }
@@ -124,7 +135,15 @@ final class PackagistAdvisorySource implements AdvisorySource, EmitsNotes
         return $clean;
     }
 
+    /**
+     * One of Packagist's advisories, or null without an id or affected versions.
+     */
     public static function advisory(string $package, mixed $item): ?Advisory
+    {
+        return self::build($package, $item, true);
+    }
+
+    private static function build(string $package, mixed $item, bool $needsRange): ?Advisory
     {
         if (! is_array($item)) {
             return null;
@@ -133,7 +152,7 @@ final class PackagistAdvisorySource implements AdvisorySource, EmitsNotes
         $id = self::string($item['advisoryId'] ?? null);
         $constraint = self::string($item['affectedVersions'] ?? null);
 
-        if ($id === null || $constraint === null) {
+        if ($id === null || ($needsRange && $constraint === null)) {
             return null;
         }
 
@@ -156,7 +175,52 @@ final class PackagistAdvisorySource implements AdvisorySource, EmitsNotes
             severity: Severity::parse(self::string($item['severity'] ?? null)),
             affectedVersions: $constraint,
             reportedAt: self::string($item['reportedAt'] ?? null),
+            aliases: self::aliases($item, [$id]),
         );
+    }
+
+    /**
+     * The other ids of an advisory: an "aliases" list, and the GitHub (GHSA)
+     * and CVE ids its sources know it by ("remoteId", "sources[].remoteId"),
+     * so that the same vulnerability from another source, CVE or not, is
+     * recognised as one.
+     *
+     * @param array<mixed> $item
+     * @param list<string|null> $except
+     * @return list<string>
+     */
+    public static function aliases(array $item, array $except = []): array
+    {
+        $remote = [$item['remoteId'] ?? null];
+        foreach (is_array($item['sources'] ?? null) ? $item['sources'] : [] as $source) {
+            $remote[] = is_array($source) ? ($source['remoteId'] ?? null) : null;
+        }
+
+        $skip = array_map('strtoupper', array_filter($except, 'is_string'));
+        $aliases = [];
+
+        // A list of ids as such (Valtry's "aliases"), kept as they are.
+        foreach (is_array($item['aliases'] ?? null) ? $item['aliases'] : [] as $alias) {
+            if (is_string($alias) && ($alias = trim($alias)) !== '' && strlen($alias) <= 100 && ! in_array(strtoupper($alias), $skip, true)) {
+                $aliases[strtoupper($alias)] = $alias;
+            }
+        }
+
+        foreach ($remote as $text) {
+            if (! is_string($text) || preg_match_all('/\b(GHSA(?:-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,})\b/i', $text, $found) < 1) {
+                continue;
+            }
+
+            foreach ($found[1] as $alias) {
+                $alias = str_starts_with(strtoupper($alias), 'CVE-') ? strtoupper($alias) : 'GHSA'.strtolower(substr($alias, 4));
+
+                if (! in_array(strtoupper($alias), $skip, true)) {
+                    $aliases[strtoupper($alias)] = $alias;
+                }
+            }
+        }
+
+        return array_values($aliases);
     }
 
     private static function string(mixed $value): ?string

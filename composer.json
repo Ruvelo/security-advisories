@@ -43,6 +43,9 @@
         "guzzlehttp/guzzle": "A PSR-18 client for anything else",
         "nyholm/psr7": "PSR-17 factories, if your app has none"
     },
+    "bin": [
+        "bin/security-advisories"
+    ],
     "autoload": {
         "psr-4": {
             "Ruvelo\\SecurityAdvisories\\": "src/"

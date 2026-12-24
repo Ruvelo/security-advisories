@@ -25,6 +25,7 @@ use Ruvelo\SecurityAdvisories\Scanner;
 use Ruvelo\SecurityAdvisories\Severity;
 use Ruvelo\SecurityAdvisories\Sources\AdvisorySource;
 use Ruvelo\SecurityAdvisories\Sources\OsvSource;
+use Ruvelo\SecurityAdvisories\Sources\PackagistAdvisorySource;
 use Ruvelo\SecurityAdvisories\Tests\Support\MockClient;
 use Ruvelo\SecurityAdvisories\Valtry\ValtryAdvisorySource;
 use Ruvelo\SecurityAdvisories\Versions;
@@ -66,8 +67,9 @@ class HardeningTest extends TestCase
 
     public function testComposerKeepsComposerSemantics(): void
     {
-        // As `composer audit` reads it: "<2.0.0" stops before 2.0.0's pre-releases.
-        $this->assertFalse(Versions::check('2.0.0-RC1', '<2.0.0'));
+        // Composer's order, except that "<2.0.0" also covers 2.0.0's pre-releases (see VersionsTest).
+        $this->assertTrue(Versions::check('2.0.0-RC1', '<2.0.0'));
+        $this->assertFalse(Versions::check('2.0.0-p1', '<2.0.0'));
         $this->assertNull(Versions::check('dev-main', '<2.0'));
         $this->assertNull(Versions::check('1.0.0', '<<<'));
     }
@@ -97,6 +99,71 @@ class HardeningTest extends TestCase
         $this->assertCount(1, $source->notes());
         $this->assertStringContainsString('PKSA-odd', $source->notes()[0]->message);
         $this->assertSame('acme/lib', $source->notes()[0]->package);
+    }
+
+    public function testAPackagistAdvisoryWithoutAffectedVersionsIsANote(): void
+    {
+        $client = new MockClient();
+        $client->on('POST', 'packagist.org', $client->json(['advisories' => ['acme/lib' => [
+            ['advisoryId' => 'PKSA-norange', 'packageName' => 'acme/lib', 'title' => 'No range given', 'link' => 'https://example.com/a', 'affectedVersions' => ''],
+            ['advisoryId' => 'PKSA-ranged', 'packageName' => 'acme/lib', 'title' => 'Ranged', 'affectedVersions' => '<2.0.0'],
+        ]]]));
+        $source = new PackagistAdvisorySource(new JsonClient($client, new Psr17Factory(), new Psr17Factory()));
+
+        $matches = $source->find([new InstalledPackage(Ecosystem::Composer, 'acme/lib', '1.0.0')]);
+
+        $this->assertSame(['PKSA-ranged'], array_map(fn (AdvisoryMatch $m): string => $m->advisory->id, $matches));
+        $this->assertCount(1, $source->notes());
+        $this->assertStringContainsString('PKSA-norange names acme/lib, but lists no affected versions', $source->notes()[0]->message);
+        $this->assertSame('https://example.com/a', $source->notes()[0]->link);
+
+        // Only for packages installed: another find() starts afresh.
+        $source->find([new InstalledPackage(Ecosystem::Composer, 'acme/other', '1.0.0')]);
+        $this->assertSame([], $source->notes());
+    }
+
+    public function testAValtryAdvisoryWithoutAffectedVersionsIsANote(): void
+    {
+        $source = $this->valtry([
+            'composer:acme/lib' => [['id' => 'PKSA-norange', 'affected' => '', 'severity' => 'high']],
+            'npm:left-pad' => [['id' => 'GHSA-norange', 'severity' => 'low']],
+        ]);
+
+        $this->assertSame([], $source->find([new InstalledPackage(Ecosystem::Composer, 'acme/lib', '1.0.0'), new InstalledPackage(Ecosystem::Npm, 'left-pad', '1.3.0')]));
+        $this->assertSame(['acme/lib', 'left-pad'], array_map(fn ($note): ?string => $note->package, $source->notes()));
+        $this->assertStringContainsString('GHSA-norange names left-pad, but lists no affected versions', $source->notes()[1]->message);
+    }
+
+    public function testTheSameAdvisoryKnownOnlyByItsGhsaIdIsOneFinding(): void
+    {
+        // No CVE anywhere: Packagist knows it as PKSA-... from GitHub's GHSA-..., another feed by the GHSA id.
+        $client = new MockClient();
+        $client->on('POST', 'packagist.org', $client->json(['advisories' => ['acme/lib' => [[
+            'advisoryId' => 'PKSA-1111-2222-3333', 'packageName' => 'acme/lib', 'remoteId' => 'GHSA-abcd-efgh-ijkm', 'title' => 'Injection',
+            'affectedVersions' => '<2.0.0', 'severity' => 'high', 'sources' => [['name' => 'GitHub', 'remoteId' => 'GHSA-abcd-efgh-ijkm']],
+        ]]]]));
+        $other = $this->advisories(fn (array $packages): array => [new AdvisoryMatch($packages[0], new Advisory('GHSA-abcd-efgh-ijkm', Ecosystem::Composer, 'acme/lib', 'Injection', severity: Severity::High))]);
+
+        $report = (new Scanner(
+            [$this->packages(Ecosystem::Composer, [new InstalledPackage(Ecosystem::Composer, 'acme/lib', '1.5.0')])],
+            [new PackagistAdvisorySource(new JsonClient($client, new Psr17Factory(), new Psr17Factory())), $other],
+        ))->scan();
+
+        $this->assertCount(1, $report->findings);
+        $this->assertSame('PKSA-1111-2222-3333', $report->findings[0]->advisoryId);
+        $this->assertSame(['GHSA-abcd-efgh-ijkm'], $report->findings[0]->aliases);
+        $this->assertSame('2.0.0', $report->findings[0]->fixedIn);
+    }
+
+    public function testValtryAliasesFindTheSameAdvisoryToo(): void
+    {
+        $valtry = $this->valtry(['npm:left-pad' => [['id' => 'GHSA-wxyz-wxyz-wxyz', 'affected' => '<1.4.0', 'aliases' => ['SNYK-JS-LEFTPAD-1']]]]);
+        $other = $this->advisories(fn (array $packages): array => [new AdvisoryMatch($packages[0], new Advisory('SNYK-JS-LEFTPAD-1', Ecosystem::Npm, 'left-pad', 'Same flaw'))]);
+
+        $report = (new Scanner([$this->packages(Ecosystem::Npm, [new InstalledPackage(Ecosystem::Npm, 'left-pad', '1.3.0')])], [$valtry, $other]))->scan();
+
+        $this->assertCount(1, $report->findings);
+        $this->assertSame(['SNYK-JS-LEFTPAD-1'], $report->findings[0]->aliases);
     }
 
     public function testBranchesAndGitInstallsAreListedAsUncheckedNotSentAnywhere(): void

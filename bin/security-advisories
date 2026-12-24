@@ -1,0 +1,29 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Checks a PHP project's installed Composer and npm packages for known
+ * vulnerabilities. Run with --help for the options.
+ */
+
+$autoloaders = [
+    $GLOBALS['_composer_autoload_path'] ?? null, // Composer 2.2+ proxies set this
+    __DIR__.'/../../../autoload.php',            // installed as a dependency
+    __DIR__.'/../vendor/autoload.php',           // this repository
+];
+
+foreach ($autoloaders as $autoload) {
+    if (is_string($autoload) && is_file($autoload)) {
+        require $autoload;
+        break;
+    }
+}
+
+if (! class_exists(Ruvelo\SecurityAdvisories\Cli\Command::class)) {
+    fwrite(STDERR, "security-advisories: Composer's autoloader wasn't found. Run composer install.\n");
+    exit(3);
+}
+
+exit((new Ruvelo\SecurityAdvisories\Cli\Command())->run(array_slice($argv, 1)));

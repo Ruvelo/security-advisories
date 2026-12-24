@@ -80,6 +80,9 @@ final class ValtryAdvisorySource implements AdvisorySource, EmitsNotes
     /** @var list<Note> */
     private array $notes = [];
 
+    /** @var array<string, list<Advisory>> "ecosystem:name" => advisories sent without affected versions */
+    private array $rangeless = [];
+
     public function notes(): array
     {
         return $this->notes;
@@ -115,6 +118,10 @@ final class ValtryAdvisorySource implements AdvisorySource, EmitsNotes
             $advisories = $this->advisories($ecosystem, array_map(fn (InstalledPackage $p): string => $p->name, $group), $fresh);
 
             foreach ($group as $package) {
+                foreach ($this->rangeless[$ecosystem->value.':'.strtolower($package->name)] ?? [] as $advisory) {
+                    $this->notes[] = Note::noRange($package, $advisory);
+                }
+
                 foreach ($advisories[strtolower($package->name)] ?? [] as $item) {
                     $advisory = self::advisory($ecosystem, $package->name, $item);
 
@@ -162,6 +169,7 @@ final class ValtryAdvisorySource implements AdvisorySource, EmitsNotes
         $names = array_values(array_unique(array_map('strtolower', $names)));
         sort($names);
         $found = [];
+        $this->rangeless = array_filter($this->rangeless, fn (string $key): bool => ! str_starts_with($key, $ecosystem->value.':'), ARRAY_FILTER_USE_KEY);
 
         foreach (array_chunk($names, self::BATCH) as $batch) {
             $answer = $this->cache->remember(
@@ -174,6 +182,14 @@ final class ValtryAdvisorySource implements AdvisorySource, EmitsNotes
             foreach ($answer as $name => $items) {
                 if (is_string($name) && is_array($items)) {
                     $found[$name] = array_values(array_filter($items, fn (mixed $item): bool => self::usable($item)));
+
+                    // Named, but without affected versions: a note, never "not affected".
+                    foreach ($items as $item) {
+                        if (! self::usable($item) && is_array($item) && is_string($item['id'] ?? null) && $item['id'] !== ''
+                            && ($advisory = self::advisory($ecosystem, $name, ['affected' => '*'] + $item)) !== null) {
+                            $this->rangeless[$ecosystem->value.':'.$name][] = $advisory;
+                        }
+                    }
                 }
             }
         }
@@ -325,6 +341,7 @@ final class ValtryAdvisorySource implements AdvisorySource, EmitsNotes
                 reportedAt: $base->reportedAt,
                 kev: $kev,
                 kevKnown: true,
+                aliases: PackagistAdvisorySource::aliases($item, [$base->id]),
             );
         }
 
@@ -343,6 +360,7 @@ final class ValtryAdvisorySource implements AdvisorySource, EmitsNotes
             reportedAt: self::date($published, 'Y-m-d\TH:i:s\Z'),
             kev: $kev,
             kevKnown: true,
+            aliases: PackagistAdvisorySource::aliases($item, [(string) $item['id']]),
         );
     }
 

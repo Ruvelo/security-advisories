@@ -20,6 +20,10 @@ namespace Ruvelo\SecurityAdvisories;
  * next() keeps the key a finding was first stored under, so the stored
  * identity never churns when the winning id does.
  *
+ * A finding the report lists as ignored (Report::$ignored) is neither new
+ * nor resolved; next() forgets it, so that it is news again when the ignore
+ * ends.
+ *
  * To say more than a key when something is resolved, keep lastSeen() beside
  * the known set and pass it to reconcile(): Changes::$resolvedFindings then
  * holds what each resolved finding was.
@@ -102,6 +106,14 @@ final class Reconciler
             // Several old entries for one vulnerability collapse into the first.
             foreach (array_slice($matched, 1) as $duplicate) {
                 unset($next[$duplicate]);
+            }
+        }
+
+        // An ignored finding is forgotten, not resolved: when the ignore
+        // ends, it is news again.
+        foreach ($report->ignored as $item) {
+            foreach ($this->matches($index, $item->finding) as $key) {
+                unset($next[$key]);
             }
         }
 
@@ -230,7 +242,9 @@ final class Reconciler
      * Only a complete report can say something is gone, and only for the
      * ecosystems it checked: a failed feed or a missing lockfile never
      * resolves anything. An entry matched by any current finding's key or
-     * alt key is not gone.
+     * alt key is not gone, and neither is one whose package the report
+     * couldn't vouch for: listed as unchecked (now a git install, say), or
+     * named in a note ("check by hand").
      *
      * @param array<string, bool> $known
      * @param array<string, Finding|array<mixed>> $lastSeen
@@ -244,9 +258,19 @@ final class Reconciler
 
         $index = $this->index($known, $lastSeen);
         $present = [];
-        foreach ($report->findings as $finding) {
+        foreach ([...$report->findings, ...array_map(fn (IgnoredFinding $item): Finding => $item->finding, $report->ignored)] as $finding) {
             foreach ($this->matches($index, $finding) as $key) {
                 $present[$key] = true;
+            }
+        }
+
+        $unsure = [];
+        foreach ($report->unchecked as $item) {
+            $unsure[$item->package->ecosystem->value.':'.strtolower($item->package->name)] = true;
+        }
+        foreach ($report->notes as $note) {
+            if ($note->ecosystem !== null && $note->package !== null) {
+                $unsure[$note->ecosystem->value.':'.strtolower($note->package)] = true;
             }
         }
 
@@ -257,9 +281,10 @@ final class Reconciler
                 continue;
             }
 
-            $ecosystem = Ecosystem::tryFrom(explode(':', $key, 2)[0]);
+            [$ecosystemValue, $package] = array_pad(explode(':', $key, 3), 2, '');
+            $ecosystem = Ecosystem::tryFrom($ecosystemValue);
 
-            if ($ecosystem !== null && $report->isCheckedFor($ecosystem)) {
+            if ($ecosystem !== null && $report->isCheckedFor($ecosystem) && ! isset($unsure[$ecosystemValue.':'.strtolower($package)])) {
                 $resolved[] = $key;
             }
         }

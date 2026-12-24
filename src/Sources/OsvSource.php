@@ -172,6 +172,7 @@ final class OsvSource implements AdvisorySource
             severity: self::severity($id, $severity, $vuln),
             fixedIn: Versions::fixedInOsv($affected, $package->name, $package->version),
             reportedAt: is_string($vuln['published'] ?? null) ? $vuln['published'] : null,
+            aliases: array_values(array_diff($aliases, [$id])),
         );
     }
 

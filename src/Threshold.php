@@ -8,7 +8,7 @@ use Ruvelo\SecurityAdvisories\Exceptions\InvalidThreshold;
 
 /**
  * How bad a finding has to be before a check should fail (an exit code, a
- * health check). Exploited findings always count.
+ * health check). Exploited findings and malicious packages always count.
  */
 enum Threshold: string
 {
@@ -28,11 +28,15 @@ enum Threshold: string
 
     public function isMetBy(Finding $finding): bool
     {
+        if ($finding->isExploited() || $finding->isMalicious()) {
+            return true;
+        }
+
         return match ($this) {
-            self::Exploited => $finding->isExploited(),
-            self::Critical => $finding->isExploited() || $finding->severity->atLeast(Severity::Critical),
-            self::High => $finding->isExploited() || $finding->severity->atLeast(Severity::High),
-            self::Medium => $finding->isExploited() || $finding->severity->atLeast(Severity::Medium),
+            self::Exploited => false,
+            self::Critical => $finding->severity->atLeast(Severity::Critical),
+            self::High => $finding->severity->atLeast(Severity::High),
+            self::Medium => $finding->severity->atLeast(Severity::Medium),
             self::Any => true,
         };
     }

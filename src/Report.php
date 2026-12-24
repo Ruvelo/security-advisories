@@ -39,6 +39,7 @@ final readonly class Report implements JsonSerializable
      * @param array<string, string> $sources Which path answered each ecosystem (value => "valtry" or "public"), when the advisory source says
      * @param list<UncheckedPackage> $unchecked Packages no advisory source covers: an inventory, not a problem, so they don't affect isComplete()
      * @param list<Note> $notes Non-fatal remarks from the sources; they never block anything
+     * @param list<IgnoredFinding> $ignored Findings an ignore covers (see ignoring()): left out of $findings, but listed
      */
     public function __construct(
         array $findings,
@@ -50,6 +51,7 @@ final readonly class Report implements JsonSerializable
         public array $sources = [],
         public array $unchecked = [],
         public array $notes = [],
+        public array $ignored = [],
     ) {
         usort($findings, Finding::compare(...));
         $this->findings = $findings;
@@ -60,6 +62,48 @@ final readonly class Report implements JsonSerializable
             count($paths) === 1 => $paths[0],
             default => 'mixed',
         };
+    }
+
+    /**
+     * The same report with the findings an ignore covers moved to $ignored.
+     * An ignore whose date has passed doesn't apply: the finding stays, and
+     * a note says the ignore expired.
+     *
+     * @param DateTimeImmutable|null $today When to judge expiry; the check's own date by default
+     */
+    public function ignoring(IgnoreList $ignores, ?DateTimeImmutable $today = null): self
+    {
+        if ($ignores->isEmpty()) {
+            return $this;
+        }
+
+        $today ??= $this->checkedAt ?? new DateTimeImmutable();
+        $findings = [];
+        $ignored = $this->ignored;
+        $notes = $this->notes;
+
+        foreach ($this->findings as $finding) {
+            $ignore = $ignores->for($finding, $today);
+
+            if ($ignore !== null && $ignore->isActive($today)) {
+                $ignored[] = new IgnoredFinding($finding, $ignore);
+
+                continue;
+            }
+
+            if ($ignore !== null) {
+                $notes[] = new Note(
+                    Text::line("{$finding->advisoryId} on {$finding->package} was ignored until {$ignore->until?->format('Y-m-d')}".($ignore->reason !== null ? " ({$ignore->reason})" : '').': it is reported again.'),
+                    $finding->ecosystem,
+                    null, // named in the message only: a note naming a package holds back resolving its alerts
+                    $finding->link,
+                );
+            }
+
+            $findings[] = $finding;
+        }
+
+        return new self($findings, $this->packages, $this->checked, $this->problems, $this->kevChecked, $this->checkedAt, $this->sources, $this->unchecked, $notes, $ignored);
     }
 
     public function isClean(): bool
@@ -86,7 +130,7 @@ final readonly class Report implements JsonSerializable
     }
 
     /**
-     * The worst finding: exploited first, then the highest severity.
+     * The worst finding: exploited or malicious first, then the highest severity.
      */
     public function worst(): ?Finding
     {
@@ -99,6 +143,14 @@ final readonly class Report implements JsonSerializable
     public function exploited(): array
     {
         return array_values(array_filter($this->findings, fn (Finding $finding): bool => $finding->isExploited()));
+    }
+
+    /**
+     * @return list<Finding> Malicious packages (see Finding::isMalicious())
+     */
+    public function malicious(): array
+    {
+        return array_values(array_filter($this->findings, fn (Finding $finding): bool => $finding->isMalicious()));
     }
 
     /**
@@ -124,20 +176,25 @@ final readonly class Report implements JsonSerializable
     }
 
     /**
-     * Counts for a one-line summary: exploited first, then each severity
-     * among the rest. Zero counts are left out.
+     * Counts for a one-line summary: malicious packages and exploited
+     * findings first, then each severity among the rest. Zero counts are
+     * left out.
      *
      * @return array<string, int>
      */
     public function counts(): array
     {
-        $counts = ['exploited' => 0];
+        $counts = ['malicious' => 0, 'exploited' => 0];
         foreach (Severity::cases() as $severity) {
             $counts[$severity->value] = 0;
         }
 
         foreach ($this->findings as $finding) {
-            $counts[$finding->isExploited() ? 'exploited' : $finding->severity->value]++;
+            $counts[match (true) {
+                $finding->isMalicious() => 'malicious',
+                $finding->isExploited() => 'exploited',
+                default => $finding->severity->value,
+            }]++;
         }
 
         return array_filter($counts);
@@ -152,7 +209,7 @@ final readonly class Report implements JsonSerializable
     }
 
     /**
-     * @return array{checked_at: string|null, clean: bool, complete: bool, kev_checked: bool, source: string, sources: array<string, string>, packages: array<string, int>, checked: list<string>, counts: array<string, int>, problems: list<string>, unchecked: list<array<string, mixed>>, notes: list<array<string, mixed>>, findings: list<array<string, mixed>>, v: int}
+     * @return array{checked_at: string|null, clean: bool, complete: bool, kev_checked: bool, source: string, sources: array<string, string>, packages: array<string, int>, checked: list<string>, counts: array<string, int>, problems: list<string>, unchecked: list<array<string, mixed>>, notes: list<array<string, mixed>>, findings: list<array<string, mixed>>, ignored: list<array<string, mixed>>, v: int}
      */
     public function toArray(): array
     {
@@ -170,6 +227,7 @@ final readonly class Report implements JsonSerializable
             'unchecked' => array_map(fn (UncheckedPackage $item): array => $item->toArray(), $this->unchecked),
             'notes' => array_map(fn (Note $note): array => $note->toArray(), $this->notes),
             'findings' => array_map(fn (Finding $finding): array => $finding->toArray(), $this->findings),
+            'ignored' => array_map(fn (IgnoredFinding $item): array => $item->toArray(), $this->ignored),
             'v' => self::SHAPE,
         ];
     }
@@ -219,6 +277,7 @@ final readonly class Report implements JsonSerializable
             $sources,
             array_values(array_filter(array_map(UncheckedPackage::fromArray(...), $list('unchecked')))),
             array_values(array_filter(array_map(Note::fromArray(...), $list('notes')))),
+            array_values(array_filter(array_map(IgnoredFinding::fromArray(...), $list('ignored')))),
         );
     }
 

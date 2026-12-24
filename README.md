@@ -20,10 +20,10 @@ You also need an HTTP client and PSR-17 factories. If your app has Symfony HttpC
 ```php
 use Ruvelo\SecurityAdvisories\{Reconciler, Scanner, Threshold};
 
-$scanner = Scanner::forProject('/srv/app', cache: $psr16Cache);   // composer.lock, package-lock.json, CISA KEV
+$scanner = Scanner::forProject('/srv/app', cache: $psr16Cache);   // composer.lock, package-lock.json (or bun.lock), CISA KEV
 $report  = $scanner->scan();
 
-foreach ($report->findings as $finding) {                         // exploited first, then by severity
+foreach ($report->findings as $finding) {                         // exploited and malicious first, then by severity
     echo "{$finding->package} {$finding->installed}: {$finding->title}"
         .($finding->isExploited() ? ' (EXPLOITED)' : '')
         .($finding->fixedIn ? " -> {$finding->fixedIn}" : '')."\n";
@@ -48,19 +48,46 @@ exit($report->failsOn(Threshold::High) ? 1 : 0);
 
 `Scanner::forProject()` takes a `JsonClient` if you want to pass your own PSR-18 client and factories (`new JsonClient($client, $requestFactory, $streamFactory)`); without one, `php-http/discovery` finds them.
 
+## From the command line
+
+Any PHP project, any framework or none:
+
+```
+vendor/bin/security-advisories                    # the current directory, as a table
+vendor/bin/security-advisories /srv/app --format=json
+```
+
+| Option | |
+|---|---|
+| `--format=table` | `table` (the default), `json` (the report's `toArray()`), `sarif` (SARIF 2.1.0, for code scanning) or `github` (GitHub Actions annotations on the lockfile, and a Markdown summary appended to `$GITHUB_STEP_SUMMARY`) |
+| `--fail-on=any` | Exit with 1 from this level: `exploited`, `critical`, `high`, `medium` or `any` (the default). Exploited findings and malicious packages count at every level |
+| `--no-dev` | Leave dev packages out. By default Composer's are checked when they are installed (`vendor/composer/installed.json`), and all of them when there is no `vendor/` |
+| `--source=public` | Never contact Valtry (see [Data sources](#data-sources)) |
+| `--no-ignore` | Also report what `composer.json`'s `config.audit.ignore` lists (by default those are listed as ignored, with the reason) |
+
+Exit codes: `0` nothing found, `1` vulnerable, `2` the check was incomplete (a lockfile or a feed couldn't be read), `3` a usage or internal error.
+
+In GitHub Actions, after `composer install`:
+
+```yaml
+- run: vendor/bin/security-advisories --format=github --fail-on=high
+```
+
+or, for the Security tab, `--format=sarif > advisories.sarif` and `github/codeql-action/upload-sarif`.
+
 ## What it gives you
 
 | Class | What it is |
 |---|---|
 | `Scanner` | `scan(bool $fresh = false): Report`. Never throws for a missing file or a failing feed. |
-| `Report` | Immutable. `findings` (worst first), `counts()`, `worst()`, `exploited()`, `failing($t)`, `failsOn($t)`, `isClean()`, `isComplete()`, `problems`, `unchecked` (packages no source covers: an inventory, not a problem), `notes` (non-fatal remarks), `toArray()` / `Report::fromArray()`, `source` (`valtry`, `public` or `mixed`) and `sources` per ecosystem, `toArray()` / JSON. |
-| `Finding` | Immutable. Package, installed version, advisory id, title, link, CVE, `Severity` (including `NotRated`), `fixedIn`, `exploited` (a `KevEntry` with dates added and due, and ransomware use), `isDev`, and a stable `key()`, `aliases`, `links`, the installed package's `metadata`, and `toArray()` / `Finding::fromArray()` in a versioned shape (`v`). |
-| `Reconciler` | `reconcile($known, $report, $lastSeen = []): Changes`, `next($known, $report, $unacknowledged = [])` and `lastSeen()`. Stores nothing. An incomplete report never resolves anything; unacknowledged keys stay news until delivered. |
+| `Report` | Immutable. `findings` (worst first), `counts()`, `worst()`, `exploited()`, `failing($t)`, `failsOn($t)`, `malicious()`, `isClean()`, `isComplete()`, `problems`, `unchecked` (packages no source covers: an inventory, not a problem), `notes` (non-fatal remarks), `ignoring($list)` and `ignored`, `toArray()` / `Report::fromArray()`, `source` (`valtry`, `public` or `mixed`) and `sources` per ecosystem, `toArray()` / JSON. |
+| `Finding` | Immutable. Package, installed version, advisory id, title, link, CVE, `Severity` (including `NotRated`), `fixedIn`, `exploited` (a `KevEntry` with dates added and due, and ransomware use), `isMalicious()` (an OSV `MAL-` record: remove the package), `isDev`, and a stable `key()`, `aliases`, `links`, the installed package's `metadata`, and `toArray()` / `Finding::fromArray()` in a versioned shape (`v`). |
+| `Reconciler` | `reconcile($known, $report, $lastSeen = []): Changes`, `next($known, $report, $unacknowledged = [])` and `lastSeen()`. Stores nothing. An incomplete report never resolves anything, nor does a package listed as unchecked or named in a note; unacknowledged keys stay news until delivered. |
 | `Versions` | `affects()` and `fixedIn()` on `composer/semver`. Follows patch lines and minor-split ranges; says `>2.10.1` when an advisory only names the last affected release. |
 
 ## Data sources
 
-By default a scan asks **Valtry first** and the **public feeds** whenever Valtry can't answer. Both paths give the same findings: Valtry serves the same Packagist, OSV and CISA KEV data, normalised, from one request per ecosystem.
+By default a scan asks **Valtry first** and the **public feeds** whenever Valtry can't answer. Valtry serves the same Packagist, OSV and CISA KEV data, normalised, from one request per ecosystem, so the two paths normally agree. They can differ for a while when an advisory is new or has just changed (each side caches and syncs on its own schedule), and in small ways: on the Valtry path an npm fix is worked out from the affected ranges, on the public path it is read from OSV's own events.
 
 | Path | Used for | What leaves your server |
 |---|---|---|
@@ -102,7 +129,7 @@ Everything goes through the PSR-18 client you give it, and is cached with PSR-16
 - **`CurlClient` checks every redirect.** Never from https to http, never to another scheme, a POST only to the same host, and Authorization and Cookie headers are dropped when the host changes. It stops reading past its `maxBytes`, counted after decompression.
 - **Feed text is cleaned, not escaped.** Titles lose control characters (terminal escapes, line breaks, bidirectional overrides) and are capped at 500 characters; links that aren't http(s) are dropped. A title is still text from a feed: escape it for HTML as you would any input.
 - **`FileCache` only trusts its own files.** On POSIX systems it won't use a world-writable directory at all, and ignores files another user wrote, so nobody else on the machine can plant an answer. Either way it just misses. With your own PSR-16 cache, whoever can write to it can change what a scan sees: keep it private to the app.
-- **Nothing is silently skipped.** A version that can't be compared (a `dev-main` branch, a git or file install) is listed in `$report->unchecked`; an advisory whose affected versions can't be read becomes a `Note`. Neither is ever counted as "not affected".
+- **Nothing is silently skipped.** A version that can't be compared (a `dev-main` branch, a git or file install) is listed in `$report->unchecked`; an advisory whose affected versions are missing or can't be read becomes a `Note`. Neither is ever counted as "not affected".
 
 ## Extension points
 
@@ -133,10 +160,13 @@ $scanner = Scanner::forProject(
 );
 ```
 
+- **JavaScript lockfiles.** `npm-shrinkwrap.json` is read over `package-lock.json`, as npm does, then Bun's text `bun.lock`. A `yarn.lock`, `pnpm-lock.yaml` or binary `bun.lockb` on its own isn't read: the report says so in a note ("npm packages weren't checked"), so it never looks as if they were. `Packages\NpmLockfiles::in($dir)` makes the same choice for an adapter of its own.
+- **What runs.** With a `vendor/composer/installed.json`, Composer packages are checked at the version installed, and a difference from `composer.lock` is a note. `includeDev: null` checks dev packages only when they are installed (a server that ran `composer install` without `--no-dev` runs them); `true` (the default) checks them all, `false` none.
 - **Unchecked packages.** An inventory entry whose ecosystem no source covers, and a Composer or npm package without a release version (`dev-main`, `2.x-dev`, a git or `file:` install), is listed in `$report->unchecked` with the reason, and doesn't affect `isComplete()`. Only a source that fails does that.
 - **Notes.** A source that also implements `Sources\EmitsNotes` returns `Note`s after each `find()` (`new Note('Affected versions unreadable, check by hand.', Ecosystem::Extension, 'acme/plugin', $url)`); they land in `$report->notes` and never block resolving.
 - **Same vulnerability, two sources.** The Scanner keeps one finding per package and vulnerability (same id, CVE or an overlapping alias): the source with exact ranges wins, aliases and links are merged and "exploited" is kept if either has it. Give `Advisory` its `aliases` so overlaps are found. When two installed copies of an npm package are affected, the finding is the production copy's, so leaving dev dependencies out never hides it.
-- **Versions.** `Versions::check($version, $constraint, $ecosystem)` says `true`, `false` or `null` (can't be told); `affects()` and `fixedIn()` take the ecosystem too. Composer keeps Composer's semantics, as `composer audit` does; npm uses SemVer order, so `<15.0.1` covers `15.0.0-canary.5`.
+- **Versions.** `Versions::check($version, $constraint, $ecosystem)` says `true`, `false` or `null` (can't be told); `affects()` and `fixedIn()` take the ecosystem too. Composer keeps Composer's semantics, as `composer audit` does, except that a bare `<1.2.3` also covers 1.2.3's pre-releases (`1.2.3-RC1` isn't fixed by a fix released in 1.2.3); npm uses SemVer order, so `<15.0.1` covers `15.0.0-canary.5`, and reads partial versions as node-semver does (`<=1.2` is every 1.2.x).
+- **Ignoring.** `$report->ignoring(IgnoreList::fromComposerJson($dir.'/composer.json')->merge(IgnoreList::fromArray([['id' => 'CVE-2026-1234', 'reason' => 'Admin only', 'until' => '2027-01-31']])))` moves what an ignore covers to `$report->ignored`, with the reason; an ignore past its date doesn't apply, and a note says so. The Reconciler treats an ignored finding as neither new nor resolved, so it is news again when the ignore ends.
 - **Persisting.** `$finding->toArray()` / `Finding::fromArray()` and `$report->toArray()` / `Report::fromArray()` are versioned (`v`) and read what 1.0 stored. Together with the Reconciler's `next()` and `lastSeen()` that is all an adapter needs to store.
 - **Package metadata.** `new InstalledPackage($ecosystem, $name, $version, metadata: ['active' => false, 'source' => 'zip'])` (or a `metadata` key in an `ExtensionList` array) arrives unchanged in `$finding->metadata`.
 - **Text feeds.** `$json->getText('Friends of Presta', $url)` returns the body as a string; `ResponseCache::rememberText()` caches it.

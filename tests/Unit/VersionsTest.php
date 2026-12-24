@@ -6,6 +6,7 @@ namespace Ruvelo\SecurityAdvisories\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Ruvelo\SecurityAdvisories\Ecosystem;
 use Ruvelo\SecurityAdvisories\Versions;
 
 class VersionsTest extends TestCase
@@ -39,6 +40,20 @@ class VersionsTest extends TestCase
         yield 'a dev alias is never matched' => ['1.0.x-dev', '<3.0', false];
         yield 'nonsense never matches' => ['not a version', '<3.0', false];
         yield 'a broken constraint never matches' => ['1.0.0', '<<>>', false];
+
+        // A fix released as 1.2.3 isn't in 1.2.3's betas and release candidates.
+        yield 'a beta of the fixed release' => ['1.2.3-beta1', '<1.2.3', true];
+        yield 'a release candidate of the fixed release' => ['2.0.0-RC1', '>=2.0.0-beta1,<2.0.0', true];
+        yield 'a release candidate, from GitHub\'s ranges' => ['5.0.0-RC2', '>=4.0.0,<4.4.1|>=5.0.0-BETA1,<5.0.0', true];
+        yield 'with a space after the operator' => ['1.2.3-alpha2', '>= 1.0.0, < 1.2.3', true];
+        yield 'a partial bound' => ['1.2.0-beta1', '>=1.0,<1.2', true];
+        yield 'the fixed release itself' => ['1.2.3', '<1.2.3', false];
+        yield 'a patch release of the fix' => ['1.2.3-p1', '<1.2.3', false];
+        yield 'an explicit stability stays as written' => ['1.2.3-beta1', '<1.2.3-beta1', false];
+        yield 'an earlier beta, explicit stability' => ['1.2.3-alpha1', '<1.2.3-beta1', true];
+        yield 'an explicit dev bound stays as written' => ['1.2.3-beta1', '<1.2.3-dev', false];
+        yield 'a patch-line bound stays as written' => ['2.4.4-p9', '>=2.4.4,<2.4.4-p9', false];
+        yield 'last affected is unchanged' => ['1.2.4-beta1', '<=1.2.3', false];
     }
 
     #[DataProvider('constraints')]
@@ -69,6 +84,7 @@ class VersionsTest extends TestCase
         yield 'a third-party range' => ['1.2.0', '>=1.0.0,<1.4.2', '1.4.2'];
         yield 'the last affected release of a bare bound' => ['1.2.0', '<=1.4.2', '>1.4.2'];
         yield 'a bound after hopping into a last-affected range' => ['1.0.0', '<1.5.0|>=1.5.0,<=1.9.0', '>1.9.0'];
+        yield 'a release candidate of the fix' => ['2.0.0-RC1', '>=2.0.0-beta1,<2.0.0', '2.0.0'];
     }
 
     #[DataProvider('fixes')]
@@ -104,5 +120,72 @@ class VersionsTest extends TestCase
         $this->assertSame('3.0.4', Versions::fixedInOsv($affected, 'form-data', '3.0.1'));
         $this->assertSame('4.0.4', Versions::fixedInOsv($affected, 'form-data', '4.0.1'));
         $this->assertNull(Versions::fixedInOsv($affected, 'form-data', '3.5.0-dev'));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool}>
+     */
+    public static function npmPartialRanges(): iterable
+    {
+        // As node-semver reads them: a partial version is every release it names.
+        yield 'at most 1.2 covers 1.2.x' => ['1.2.9', '<=1.2', true];
+        yield 'at most 1.2 stops before 1.3' => ['1.3.0', '<=1.2', false];
+        yield 'at most 1.2 stops before 1.3\'s pre-releases' => ['1.3.0-beta.1', '<=1.2', false];
+        yield 'above 1 starts at 2' => ['1.9.9', '>1', false];
+        yield 'above 1 is 2.0.0' => ['2.0.0', '>1', true];
+        yield 'above 1 is 2.0.0\'s pre-releases' => ['2.0.0-rc.1', '>1', true];
+        yield 'below 1.2 is 1.1.x' => ['1.1.9', '<1.2', true];
+        yield 'below 1.2 is not 1.2.0' => ['1.2.0', '<1.2', false];
+        yield 'from 1.2' => ['1.2.0', '>=1.2', true];
+        yield 'partial hyphen range, inside' => ['1.6.5', '1.0 - 1.6', true];
+        yield 'partial hyphen range, at the start' => ['1.0.0', '1.0 - 1.6', true];
+        yield 'partial hyphen range, after' => ['1.7.0', '1.0 - 1.6', false];
+        yield 'partial hyphen range, before' => ['0.9.9', '1.0 - 1.6', false];
+        yield 'an x-range' => ['1.2.5', '1.2.x', true];
+        yield 'a major x-range' => ['2.0.0', '1.x', false];
+        yield 'equals a partial' => ['1.2.7', '=1.2', true];
+        yield 'anything' => ['3.0.0', '*', true];
+        yield 'partial bounds in an AND' => ['1.3.4', '>=1.2 <1.4', true];
+        yield 'partial bounds, or' => ['2.1.0', '<1 || >=2.1', true];
+    }
+
+    #[DataProvider('npmPartialRanges')]
+    public function testNpmPartialVersionsInRanges(string $version, string $constraint, bool $expected): void
+    {
+        $this->assertSame($expected, Versions::check($version, $constraint, Ecosystem::Npm));
+    }
+
+    public function testNpmFixedInFromPartialBounds(): void
+    {
+        $this->assertSame('1.3.0', Versions::fixedIn('1.2.3', '<=1.2', Ecosystem::Npm));
+        $this->assertSame('1.7.0', Versions::fixedIn('1.5.0', '1.0 - 1.6', Ecosystem::Npm));
+        $this->assertSame('1.2.0', Versions::fixedIn('1.1.0', '<1.2', Ecosystem::Npm));
+        $this->assertSame('2.0.0', Versions::fixedIn('1.4.0', '1.x', Ecosystem::Npm));
+        $this->assertSame('>1.4.2', Versions::fixedIn('1.2.0', '>=1.0.0 <=1.4.2', Ecosystem::Npm));
+        $this->assertSame('15.0.1', Versions::fixedIn('15.0.0-canary.5', '>=15.0.0-canary.0 <15.0.1', Ecosystem::Npm));
+        $this->assertNull(Versions::fixedIn('3.0.0', '>=1', Ecosystem::Npm));
+    }
+
+    public function testOsvFixedInForNpmPreReleases(): void
+    {
+        $affected = [['package' => ['name' => 'next', 'ecosystem' => 'npm'], 'ranges' => [['type' => 'SEMVER', 'events' => [
+            ['introduced' => '15.0.0-canary.0'], ['fixed' => '15.0.1'],
+        ]]]]];
+
+        $this->assertSame('15.0.1', Versions::fixedInOsv($affected, 'next', '15.0.0-canary.5'));
+        $this->assertSame('15.0.1', Versions::fixedInOsv($affected, 'next', '15.0.0'));
+        $this->assertNull(Versions::fixedInOsv($affected, 'next', '14.9.0'));
+    }
+
+    public function testOsvLastAffected(): void
+    {
+        $affected = [['package' => ['name' => 'tar'], 'ranges' => [['type' => 'ECOSYSTEM', 'events' => [
+            ['introduced' => '0'], ['last_affected' => '2.3.4'], ['introduced' => '3.0.0'], ['fixed' => '3.1.0'],
+        ]]]]];
+
+        $this->assertSame('>2.3.4', Versions::fixedInOsv($affected, 'tar', '2.0.0'));
+        $this->assertSame('>2.3.4', Versions::fixedInOsv($affected, 'tar', '2.3.4'));
+        $this->assertNull(Versions::fixedInOsv($affected, 'tar', '2.3.5'));
+        $this->assertSame('3.1.0', Versions::fixedInOsv($affected, 'tar', '3.0.1'));
     }
 }
