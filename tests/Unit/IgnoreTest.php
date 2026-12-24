@@ -95,6 +95,10 @@ class IgnoreTest extends TestCase
         // The last day still counts.
         $this->assertCount(1, $this->report($this->finding())->ignoring($ignores, new DateTimeImmutable('2026-12-23 23:59'))->ignored);
         $this->assertTrue((new Ignore('X', until: Ignore::date('2026-12-23')))->isActive(new DateTimeImmutable('2026-12-23')));
+
+        // The note is for a human: it doesn't hold back resolving the package's other alerts.
+        $fixed = $this->finding(id: 'PKSA-2');
+        $this->assertSame([$fixed->key()], (new Reconciler())->reconcile([$fixed->key() => false], $report)->resolved);
     }
 
     public function testAnIgnoredFindingIsNeitherNewNorResolvedAndIsNewsAgainWhenTheIgnoreEnds(): void

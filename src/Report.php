@@ -95,7 +95,7 @@ final readonly class Report implements JsonSerializable
                 $notes[] = new Note(
                     Text::line("{$finding->advisoryId} on {$finding->package} was ignored until {$ignore->until?->format('Y-m-d')}".($ignore->reason !== null ? " ({$ignore->reason})" : '').': it is reported again.'),
                     $finding->ecosystem,
-                    $finding->package,
+                    null, // named in the message only: a note naming a package holds back resolving its alerts
                     $finding->link,
                 );
             }
