@@ -4,10 +4,17 @@ declare(strict_types=1);
 
 namespace Ruvelo\SecurityAdvisories\Tests\Unit;
 
+use DateTimeImmutable;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use Ruvelo\SecurityAdvisories\Cli\Command;
+use Ruvelo\SecurityAdvisories\Cli\Output;
+use Ruvelo\SecurityAdvisories\Ecosystem;
+use Ruvelo\SecurityAdvisories\Finding;
 use Ruvelo\SecurityAdvisories\Http\JsonClient;
+use Ruvelo\SecurityAdvisories\KevEntry;
+use Ruvelo\SecurityAdvisories\Report;
+use Ruvelo\SecurityAdvisories\Severity;
 use Ruvelo\SecurityAdvisories\Tests\Support\MockClient;
 
 /**
@@ -275,6 +282,18 @@ class CliTest extends TestCase
         $this->assertStringContainsString('Malicious package: remove it.', $out);
         $this->assertStringContainsString('1 vulnerability in 1 package: 1 malicious package.', $out);
         $this->assertStringContainsString('Malicious package: remove colorz-ng today.', $out);
+    }
+
+    public function testAMaliciousPackageIsNamedNextToAnExploitedOne(): void
+    {
+        $exploited = new Finding(Ecosystem::Composer, 'livewire/livewire', '3.6.2', 'PKSA-1', 'RCE', Severity::Critical, fixedIn: '3.6.4', exploited: new KevEntry('CVE-2025-54068', 'Livewire RCE', new DateTimeImmutable('2026-03-20')), cve: 'CVE-2025-54068');
+        $malicious = new Finding(Ecosystem::Npm, 'colorz-ng', '1.0.4', 'MAL-2025-4242', 'Malicious code', Severity::NotRated);
+        $report = new Report([$exploited, $malicious], ['composer' => 1, 'npm' => 1], [Ecosystem::Composer, Ecosystem::Npm]);
+
+        $out = (new Output($report, $this->dir, $this->dir))->table();
+
+        $this->assertStringContainsString('Malicious package: remove colorz-ng today.', $out);
+        $this->assertStringContainsString('Update livewire/livewire to 3.6.4 or later today.', $out);
     }
 
     public function testTheScriptRuns(): void

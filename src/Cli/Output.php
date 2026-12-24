@@ -94,10 +94,11 @@ final class Output
             }
 
             $out .= "\n".$this->summary()."\n";
-            if (($worst = $report->worst()) !== null && $worst->isMalicious()) {
-                $out .= 'Malicious package: remove '.self::clean($worst->package)." today.\n";
-            } elseif ($worst !== null && $worst->isExploited()) {
-                $out .= 'Update '.self::clean($worst->package).($worst->fixedIn !== null && ! str_starts_with($worst->fixedIn, '>') ? ' to '.self::clean($worst->fixedIn).' or later' : '')." today.\n";
+            if (($malicious = $report->malicious()[0] ?? null) !== null) {
+                $out .= 'Malicious package: remove '.self::clean($malicious->package)." today.\n";
+            }
+            if (($exploited = array_values(array_filter($report->exploited(), fn (Finding $f): bool => ! $f->isMalicious()))[0] ?? null) !== null) {
+                $out .= 'Update '.self::clean($exploited->package).($exploited->fixedIn !== null && ! str_starts_with($exploited->fixedIn, '>') ? ' to '.self::clean($exploited->fixedIn).' or later' : '')." today.\n";
             }
             $out .= 'Checked '.$this->scope().' '.$this->source().".\n";
         }
